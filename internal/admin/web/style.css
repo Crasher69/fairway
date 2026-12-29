@@ -693,6 +693,9 @@ textarea {
 #view-traffic .card { padding: 14px 16px; margin-bottom: 12px; }
 #tr-record summary { cursor: pointer; overflow-wrap: anywhere; }
 #tr-active { margin-left: 12px; }
+#mcp-form .field { min-width: 0; }
+#mcp-address { color: var(--text); overflow-wrap: anywhere; user-select: all; font-size: 14px; }
+#mcp-warning { color: var(--warn); margin-bottom: 0; }
 #tr-error, .tr-warn { color: var(--bad); overflow-wrap: anywhere; }
 #view-traffic p.hint { margin: 8px 0 0; overflow-wrap: anywhere; }
 .tr-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

@@ -592,6 +592,30 @@
       </form>
     </div>
 
+    <div class="card" id="mcp-card" hidden>
+      <div class="card-head">
+        <h2>MCP</h2>
+        <span class="badge idle" id="mcp-state" role="status"></span>
+      </div>
+      <p class="hint" id="mcp-locked" hidden data-t>Disabled by the -mcp off startup flag.</p>
+      <form id="mcp-form">
+        <div class="fields">
+          <label class="field field-wide" id="mcp-input">
+            <span data-t>Listen address</span>
+            <input id="mcp-listen" required maxlength="80" placeholder="127.0.0.1:7772" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="field field-wide" id="mcp-url" hidden>
+            <span data-t>Agent URL</span>
+            <code id="mcp-address"></code>
+          </div>
+          <button type="submit" class="primary" id="mcp-toggle" disabled></button>
+        </div>
+        <p class="hint" id="mcp-off" data-t>Use 127.0.0.1 for a local agent or the server’s private IP for a trusted network.</p>
+        <p class="hint" id="mcp-warning" data-t>No authentication. Anyone with access to this port can read traffic and change proxy settings.</p>
+        <p class="tr-warn" id="mcp-error" role="alert" hidden></p>
+      </form>
+    </div>
+
     <div class="card">
       <h2 data-t>Token</h2>
       <p class="hint" data-t-html>The link with the token is printed to the log at every start: <code>admin panel: http://…/?token=…</code>. Opening it saves the token into a cookie, so it is needed only once. A permanent token is set by the <code>-admin-token</code> flag.</p>

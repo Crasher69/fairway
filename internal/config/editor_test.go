@@ -25,6 +25,47 @@ func fullConfig() *Config {
 	}
 }
 
+func TestFixedBindings(t *testing.T) {
+	e, applied := newTestEditor(t)
+	limited := e.ForMCP()
+	_, err := e.Edit(func(c *Config) error {
+		*c = *fullConfig()
+		c.Lists = append(c.Lists, List{Name: "spare", Proxies: []string{"a"}})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(e.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Config){
+		func(c *Config) { c.Defaults.List = "spare" },
+		func(c *Config) { c.Domains = nil },
+		func(c *Config) { c.Domains[0].Pattern = "example.com" },
+		func(c *Config) { c.Domains[0].List = "spare" },
+		func(c *Config) { c.Domains = append(c.Domains, Domain{Pattern: "new.test", List: "all"}) },
+	} {
+		_, err := limited.Edit(func(c *Config) error { change(c); return nil })
+		if !errors.Is(err, ErrBindings) {
+			t.Fatalf("expected binding guard, got %v", err)
+		}
+	}
+	after, err := os.ReadFile(e.Path)
+	if err != nil || string(before) != string(after) || len(*applied) != 1 {
+		t.Fatal("rejected change was persisted or applied")
+	}
+	// Редактор панели сохраняет свои права, ограниченный вид сверяется с живой версией.
+	if _, err := e.Edit(func(c *Config) error { c.Domains[0].List = "spare"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := limited.Edit(func(c *Config) error { c.Domains[0].MaxConnsPerProxy = 5; return nil })
+	if err != nil || cfg.Domains[0].List != "spare" {
+		t.Fatal(err)
+	}
+}
+
 // Clone обязан переносить всё: забытое поле молча пропадало бы из файла
 // при любой правке из панели или плагина.
 func TestCloneCopiesEverything(t *testing.T) {

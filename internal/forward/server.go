@@ -35,7 +35,9 @@ type Server struct {
 	Authorize func(login, password string, ok bool) bool
 	// Observe вызывается по завершении каждого запроса. Может быть nil.
 	Observe func(Sample)
-	Traffic *traffic.Recorder
+	// Ответы маршрутизатора и плагинов не являются замерами апстрима.
+	ObserveLocal func(Sample)
+	Traffic      *traffic.Recorder
 	// Issuer выпускает сертификаты для расшифровки TLS. Без него правило
 	// mitm: true не действует — соединение просто туннелируется.
 	Issuer CertIssuer
@@ -123,6 +125,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	route, err := s.Pick(domain, nil)
 	if err != nil {
+		t := s.trace(r, domain, "")
+		t.Finish("router", 0, 0, 0, err)
+		s.local(t, domain, "router", 503, started, err)
 		http.Error(w, i18n.T("no upstream available: ")+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -146,11 +151,12 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		upConn net.Conn
 		sample Sample
 	)
-	if capture := s.Traffic.Begin(r, domain, ""); capture != nil {
+	capture := s.trace(r, domain, "")
+	if capture.Capture != nil {
 		defer func() { finishTraffic(capture, sample) }()
 	}
 	for {
-		sample = route.sample(domain)
+		sample = capture.sample(route, domain)
 		upConn, err = s.dialTunnel(r.Context(), route, target, &sample)
 		if err == nil {
 			break
@@ -262,7 +268,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			route = next
-			sample = route.sample(domain)
+			sample = capture.sample(route, domain)
 			upConn, err = s.dialTunnel(r.Context(), route, target, &sample)
 			if err == nil {
 				break
@@ -352,8 +358,8 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	domain := domainOf(r.Host)
 	started := time.Now()
 	var sample Sample
-	capture := s.Traffic.Begin(r, domain, "")
-	if capture != nil {
+	capture := s.trace(r, domain, "")
+	if capture.Capture != nil {
 		defer func() { finishTraffic(capture, sample) }()
 	}
 
@@ -362,6 +368,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			capture.Response(resp)
 			sample.Upstream = "plugin"
 			writeHookResponse(w, resp)
+			s.local(capture, domain, "plugin", resp.StatusCode, started, nil)
 			return
 		}
 	}
@@ -369,6 +376,8 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	route, err := s.Pick(domain, nil)
 	if err != nil {
 		sample.Err = err
+		sample.Upstream = "router"
+		s.local(capture, domain, "router", 503, started, err)
 		http.Error(w, i18n.T("no upstream available: ")+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -389,7 +398,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		sent      bool
 	)
 	for {
-		sample = route.sample(domain)
+		sample = capture.sample(route, domain)
 		resp, firstByte, sent, err = s.forwardHTTP(route, r, &sample)
 		if err == nil {
 			break
@@ -446,7 +455,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	s.observe(sample)
 }
 
-func finishTraffic(c *traffic.Capture, s Sample) {
+func finishTraffic(c *requestTrace, s Sample) {
 	c.Finish(s.Upstream, s.Connect, s.TTFB, s.Bytes, s.Err)
 }
 

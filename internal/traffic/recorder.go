@@ -27,7 +27,24 @@ type Settings struct {
 	Filter  Filter `json:"filter"`
 }
 
+type Status struct {
+	Settings  Settings `json:"settings"`
+	Count     int      `json:"count"`
+	Used      int      `json:"used_bytes"`
+	Dropped   uint64   `json:"dropped"`
+	LatestID  uint64   `json:"latest_id"`
+	BodyLimit int      `json:"body_limit"`
+	ByteLimit int      `json:"byte_limit"`
+}
+
+func (r *Recorder) Status() Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return Status{Settings: r.settings, Count: len(r.entries), Used: r.used, Dropped: r.dropped, LatestID: r.serial, BodyLimit: BodyLimit, ByteLimit: ByteLimit}
+}
+
 type Summary struct {
+	TraceID   string    `json:"trace_id,omitempty"`
 	ID        uint64    `json:"id"`
 	At        time.Time `json:"at"`
 	Domain    string    `json:"domain"`
@@ -90,6 +107,29 @@ func (r *Recorder) Configure(s Settings) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.configureLocked(s)
+}
+
+// PatchSettings меняет только переданные поля. Агент, включающий запись,
+// не перетирает фильтр, который в это же время изменила панель.
+func (r *Recorder) PatchSettings(enabled *bool, filter *Filter) error {
+	if filter != nil {
+		if err := filter.Validate(); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next := r.settings
+	if enabled != nil {
+		next.Enabled = *enabled
+	}
+	if filter != nil {
+		next.Filter = *filter
+	}
+	if next != r.settings {
+		r.configureLocked(next)
+	}
+	return nil
 }
 
 func (r *Recorder) Clear() {
@@ -304,7 +344,7 @@ func (c *Capture) Finish(proxy string, connect, ttfb time.Duration, n int64, err
 	if err != nil {
 		e.Error = err.Error()
 	}
-	e.size = 512 + len(e.Domain) + len(e.Method) + len(e.URL) + len(e.Type) + len(proxy) + len(e.Error)
+	e.size = 512 + len(e.TraceID) + len(e.Domain) + len(e.Method) + len(e.URL) + len(e.Type) + len(proxy) + len(e.Error)
 	e.size += e.Request.finish(c.request) + e.Response.finish(c.response)
 	if n == 0 && c.response != nil {
 		e.Bytes = c.response.n
@@ -333,4 +373,10 @@ func (c *Capture) Finish(proxy string, connect, ttfb time.Duration, n int64, err
 	// Не удерживаем tap, соединение и запрос через указатель внутрь Capture.
 	saved := *e
 	r.entries = append(r.entries, &saved)
+}
+
+func (c *Capture) SetTraceID(id string) {
+	if c != nil {
+		c.entry.TraceID = id
+	}
 }

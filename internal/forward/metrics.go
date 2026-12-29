@@ -1,20 +1,29 @@
 package forward
 
 import (
+	"crypto/rand"
 	"io"
+	"net/http"
 	"time"
+
+	"fairway/internal/traffic"
 )
 
 // Sample — замер одного запроса. Это то сырьё, из которого на этапе 3
 // вырастет EWMA-рейтинг пары (домен, прокси).
 type Sample struct {
-	Domain   string        // домен цели, без порта
-	Upstream string        // имя апстрима, через который шли
-	ProxyID  string        // постоянный id прокси — ключ рейтинга
-	Connect  time.Duration // установка соединения с целью через апстрим
-	TTFB     time.Duration // от установленного соединения до первого байта ответа
-	Duration time.Duration // полное время обработки запроса
-	Bytes    int64         // байт получено от апстрима
+	TraceID        string
+	Attempt        int
+	ReconnectError string // повтор на том же прокси после закрытия keep-alive
+	ReconnectAfter time.Duration
+	Local          bool          // ответ без апстрима, не учитывается в рейтинге
+	Domain         string        // домен цели, без порта
+	Upstream       string        // имя апстрима, через который шли
+	ProxyID        string        // постоянный id прокси — ключ рейтинга
+	Connect        time.Duration // установка соединения с целью через апстрим
+	TTFB           time.Duration // от установленного соединения до первого байта ответа
+	Duration       time.Duration // полное время обработки запроса
+	Bytes          int64         // байт получено от апстрима
 	// Transfer — сколько времени реально шли байты ответа, TransferBytes —
 	// сколько их пришло за это время. Из них и только из них считается
 	// скорость. Полное время не годится: в него входят чужие неудачные
@@ -60,4 +69,29 @@ func (s Sample) Throughput() float64 {
 		return 0
 	}
 	return float64(s.TransferBytes) / s.Transfer.Seconds()
+}
+
+// Один внутренний идентификатор на запрос, в том числе внутри TLS keep-alive.
+// Он не зависит от заголовков клиента и не отправляется по сети.
+type requestTrace struct {
+	*traffic.Capture
+	id      string
+	attempt int
+}
+
+func (s *Server) trace(req *http.Request, domain, target string) *requestTrace {
+	t := &requestTrace{id: rand.Text(), Capture: s.Traffic.Begin(req, domain, target)}
+	t.Capture.SetTraceID(t.id)
+	return t
+}
+
+func (t *requestTrace) sample(r *Route, domain string) Sample {
+	t.attempt++
+	return Sample{TraceID: t.id, Attempt: t.attempt, Domain: domain, Upstream: r.Name, ProxyID: r.key()}
+}
+
+func (s *Server) local(t *requestTrace, domain, source string, status int, started time.Time, err error) {
+	if s.ObserveLocal != nil {
+		s.ObserveLocal(Sample{TraceID: t.id, Attempt: 1, Domain: domain, Upstream: source, Status: status, Local: true, Duration: time.Since(started), Err: err})
+	}
 }

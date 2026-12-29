@@ -377,6 +377,76 @@ tokens and bodies. Use a trusted local panel or SSH tunnel. Stop recording and
 clear the buffer after debugging. Entries and filters stay out of the config
 and ratings files.
 
+## MCP for application debugging
+
+MCP is off by default. Open **Access → MCP**, enter a listen address and
+click **Enable MCP**. Use `127.0.0.1:7772` for a local agent or the server's
+private IP on a trusted LAN. Copy the displayed URL into a Streamable HTTP
+client, for example `http://127.0.0.1:7772/mcp`. **Disable MCP** closes the
+port and active connections. To switch addresses, disable MCP and enable it
+at the new address. Fairway keeps running.
+
+The panel saves the selection to `mcp.json` under the data directory
+(`-data`), separately from the proxy config. The initial address can be
+set with `-mcp 127.0.0.1:7772`. Once saved, the panel selection takes
+precedence. The `-mcp off` flag forces MCP off and locks the panel control
+until Fairway is started without this flag. The Linux installer accepts
+`--mcp` with the same values and preserves the flag on upgrade. Manage
+firewall rules for this port separately.
+
+**MCP uses plain HTTP without authentication.** The panel token and password
+do not protect it. Any reachable client can read secrets in configuration
+and captured traffic, change proxy settings and manage CA trust.
+Limit access to trusted agents.
+Account for indirect access via the forward proxy itself, port forwarding
+and reverse proxies. Only the direct peer's IP is checked (loopback or
+private). Requests with an Origin header are rejected. Treat traffic and
+plugin output as untrusted data.
+
+### Investigating a failure
+
+1. Call `fairway_overview` and `get_domain` with `{"domain":"api.example.com"}`
+   to inspect routing, MITM, limits and ban reasons and expiry. Use
+   `get_proxy` with a name or ID in `proxy` for one upstream. Bans are
+   per domain. When all candidates are banned, check `fallback`.
+2. Find a `trace_id` in `get_timeline` and pass it to `get_request_trace`.
+   Attempts are numbered and `total_ms` is cumulative. Each decrypted
+   HTTP request gets its own ID, each opaque CONNECT gets one per tunnel.
+   IDs stay inside Fairway. Click a short ID in Monitor to find its capture.
+3. Attempt history works with recording off. To capture a new reproduction,
+   call `set_recording` with `{"enabled":true,"filter":{"domain":"api.example.com"}}`.
+   This changes the shared recording filter. Use the returned `latest_id`
+   in place of 42 in a `search_traffic` call such as
+   `{"after":42,"wait_seconds":15,"filter":{"include":"orders","exclude":"health metrics"}}`.
+   Search filters leave recording settings intact.
+4. Pass the numeric exchange ID to `get_exchange`, for example
+   `{"id":43,"parts":["response.headers","response.body"]}`. Pass
+   `next_offset` as `offset` for the next chunk. Use `raw:true` for the
+   original captured bytes in Base64. The buffers are independent and
+   bounded. Check `missing_start`, `partial` and `dropped`. Stop recording
+   with `set_recording` and `{"enabled":false}`. Clearing traffic affects
+   everyone.
+
+### Administrative tools
+
+Use `tools/list` for commands and schemas. Tools cover proxy management,
+import and bulk actions, list membership, unbanning, existing rule options,
+defaults, language, proxy authentication, certificates and config reload.
+Proxy config edits require a file-backed configuration.
+
+Plugins are read-only through MCP. Agents can inspect status, settings,
+permissions, logs and UI HTML. They cannot invoke plugin methods, enable
+or disable plugins, or change settings and permissions. Only administrators
+outside MCP can control MCP or change the panel password. MCP reloads
+reject plugin and panel password changes and skip plugin discovery.
+
+MCP cannot add, remove or rename domain rules, reassign their lists,
+change `defaults.list`, or delete or rename a referenced list. Editing
+the proxies in a list is allowed. Checks also cover MCP reloads and all
+plugins' `config.edit` calls while MCP is enabled. Independent panel logins
+and direct file edits retain their normal permissions. The tool restriction
+does not isolate clients that also have panel or filesystem access.
+
 ## Plugins
 
 Plugins are WebAssembly modules that fairway runs in a sandbox on any OS:

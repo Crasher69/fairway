@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fairway/internal/config"
+	"fairway/internal/diagnostics"
 	"fairway/internal/forward"
 	"fairway/internal/mitmca"
 	"fairway/internal/proxypool"
@@ -161,7 +162,7 @@ func TestOverview(t *testing.T) {
 	srv, ts := newTestServer(t, "")
 	observe(srv, sample("example.com", "fast", 20*time.Millisecond, 200, nil))
 
-	var got overviewResponse
+	var got diagnostics.Overview
 	getJSON(t, ts.URL, "/api/overview", &got)
 
 	if got.Version != "test" || got.Requests != 1 || got.Proxies != 2 || got.Domains != 1 {
@@ -182,7 +183,7 @@ func TestDomainViewShowsRatingAndShares(t *testing.T) {
 		observe(srv, sample("example.com", "slow", 500*time.Millisecond, 200, nil))
 	}
 
-	var got domainResponse
+	var got diagnostics.Domain
 	getJSON(t, ts.URL, "/api/domains/example.com", &got)
 
 	if !got.Rule.Known || got.Rule.List != "main" || !got.Rule.MITM {
@@ -213,10 +214,10 @@ func TestDomainViewShowsBan(t *testing.T) {
 		observe(srv, sample("example.com", "slow", 20*time.Millisecond, 403, nil))
 	}
 
-	var got domainResponse
+	var got diagnostics.Domain
 	getJSON(t, ts.URL, "/api/domains/example.com", &got)
 
-	var banned *proxyState
+	var banned *diagnostics.ProxyState
 	for i := range got.Proxies {
 		if got.Proxies[i].Name == "slow" {
 			banned = &got.Proxies[i]
@@ -401,7 +402,7 @@ func TestHealthzIsOpen(t *testing.T) {
 
 func TestOverviewHasRuntime(t *testing.T) {
 	_, ts := newTestServer(t, "")
-	var got overviewResponse
+	var got diagnostics.Overview
 	getJSON(t, ts.URL, "/api/overview", &got)
 	if got.Goroutines <= 0 || got.HeapMB <= 0 {
 		t.Errorf("рантайм не заполнен: горутин %d, куча %v МБ", got.Goroutines, got.HeapMB)
@@ -455,7 +456,7 @@ func TestUnbanFromPanel(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		observe(srv, sample("example.com", "slow", 0, 0, errors.New("connection refused")))
 	}
-	var view domainResponse
+	var view diagnostics.Domain
 	getJSON(t, ts.URL, "/api/domains/example.com", &view)
 	if !view.Proxies[len(view.Proxies)-1].Banned {
 		t.Fatal("прокси не забанен, проверять нечего")
@@ -522,9 +523,9 @@ func TestDomainViewShowsProbation(t *testing.T) {
 	}
 	srv.Ratings.Now = nil
 
-	var got domainResponse
+	var got diagnostics.Domain
 	getJSON(t, ts.URL, "/api/domains/example.com", &got)
-	var back, fast *proxyState
+	var back, fast *diagnostics.ProxyState
 	for i := range got.Proxies {
 		switch got.Proxies[i].Name {
 		case "slow":
@@ -554,7 +555,7 @@ func TestDomainViewHidesProxiesOutsideList(t *testing.T) {
 	}
 	srv.Ratings.Stats("example.com", "id-removed") // был в листе, замеров не набрал
 
-	var got domainResponse
+	var got diagnostics.Domain
 	getJSON(t, ts.URL, "/api/domains/example.com", &got)
 
 	for _, p := range got.Proxies {

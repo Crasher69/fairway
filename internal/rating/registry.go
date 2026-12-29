@@ -227,6 +227,9 @@ func (r *Registry) Evict() int {
 
 // Observe скармливает рейтингу замер завершённого запроса.
 func (r *Registry) Observe(sample forward.Sample) {
+	if sample.Local {
+		return
+	}
 	key := sample.ProxyID
 	if key == "" {
 		key = sample.Upstream

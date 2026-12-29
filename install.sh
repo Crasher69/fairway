@@ -27,6 +27,7 @@ DEFAULT_PROXY_ADDR=":7770"
 DEFAULT_ADMIN_ADDR=":7771"
 PROXY_ADDR=""
 ADMIN_ADDR=""
+MCP_ADDR=""
 VERSION="latest"
 BIN_SRC=""
 FORCE_DOWNLOAD=0
@@ -68,6 +69,9 @@ install.sh — установка fairway как systemd-сервиса (RHEL-с
     --download         скачать свежий, даже если рядом лежит файл
     --no-download      только локальный файл, в сеть не ходить
     --proxy ADDR       адрес прокси-порта                   (по умолчанию :7770)
+    --mcp ADDR         MCP без авторизации, например 127.0.0.1:7772
+                       начальный адрес, --mcp off запрещает включение из панели
+                       правила firewall для MCP настраиваются отдельно
     --admin ADDR       адрес веб-панели                     (по умолчанию :7771)
     --allow-from CIDR  открыть порты прокси и панели в firewalld/ufw только
                        для этой сети, напр. 203.0.113.0/24; можно повторять
@@ -75,8 +79,8 @@ install.sh — установка fairway как systemd-сервиса (RHEL-с
     --uninstall        удалить сервис (конфиг и данные остаются)
     -h, --help         эта справка
 
-При обновлении адреса берутся из уже установленного юнита, если --proxy и
---admin не заданы явно.
+При обновлении адреса берутся из уже установленного юнита, если --proxy,
+--admin и --mcp не заданы явно.
 
 Примеры:
     sudo ./install.sh                                  # последняя версия
@@ -94,6 +98,7 @@ while [[ $# -gt 0 ]]; do
         --version)       VERSION="${2:?--version требует значение}";  shift 2 ;;
         --bin)           BIN_SRC="${2:?--bin требует значение}";      shift 2 ;;
         --proxy)         PROXY_ADDR="${2:?--proxy требует значение}"; shift 2 ;;
+        --mcp)           MCP_ADDR="${2:?--mcp требует значение}"; shift 2 ;;
         --admin)         ADMIN_ADDR="${2:?--admin требует значение}"; shift 2 ;;
         --allow-from)    ALLOW_FROM+="${ALLOW_FROM:+ }${2:?--allow-from требует значение}"; shift 2 ;;
         --download)      FORCE_DOWNLOAD=1; shift ;;
@@ -133,6 +138,15 @@ unit_flag() {  # unit_flag -proxy → значение из ExecStart устан
 }
 [[ -n "$PROXY_ADDR" ]] || PROXY_ADDR="$(unit_flag -proxy)"
 [[ -n "$ADMIN_ADDR" ]] || ADMIN_ADDR="$(unit_flag -admin)"
+[[ -n "$MCP_ADDR" ]] || MCP_ADDR="$(unit_flag -mcp)"
+MCP_FLAG=""
+if [[ "$MCP_ADDR" == off ]]; then
+    MCP_FLAG=" -mcp off"
+elif [[ -n "$MCP_ADDR" ]]; then
+    [[ "$MCP_ADDR" =~ ^(localhost|[0-9.]+|\[[0-9a-fA-F:]+\])?:[0-9]+$ ]] || die "для --mcp нужен IP:PORT или :PORT"
+    MCP_FLAG=" -mcp $MCP_ADDR"
+    warn "MCP без авторизации. Начальный адрес $MCP_ADDR, сохранённый выбор панели имеет приоритет."
+fi
 PROXY_ADDR="${PROXY_ADDR:-$DEFAULT_PROXY_ADDR}"
 ADMIN_ADDR="${ADMIN_ADDR:-$DEFAULT_ADMIN_ADDR}"
 
@@ -304,7 +318,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${BIN_DEST} -proxy ${PROXY_ADDR} -admin ${ADMIN_ADDR} -config ${CONF_FILE} -data ${DATA_DIR}
+ExecStart=${BIN_DEST} -proxy ${PROXY_ADDR} -admin ${ADMIN_ADDR}${MCP_FLAG} -config ${CONF_FILE} -data ${DATA_DIR}
 WorkingDirectory=${DATA_DIR}
 User=${SERVICE_USER}
 Group=${SERVICE_USER}

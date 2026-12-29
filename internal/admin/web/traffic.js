@@ -14,7 +14,7 @@ const traffic = (() => {
     type: 'Content type',
   };
   const options = {
-    scope: { url: 'URL', headers: 'Headers', request: 'Request body', response: 'Response body' },
+    scope: { trace_id: 'Trace ID', url: 'URL', headers: 'Headers', request: 'Request body', response: 'Response body' },
     method: Object.fromEntries(
       ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT'].map((m) => [m, m])
     ),
@@ -64,7 +64,7 @@ const traffic = (() => {
           dirty = true;
           $tr('apply').disabled = false;
         } else {
-          if (key === 'domain') syncHash();
+          if (key === 'domain' || key === 'scope' || key === 'include') syncHash();
           history = [0];
           clearTimeout(timer);
           search?.abort();
@@ -120,6 +120,7 @@ const traffic = (() => {
           ([k, v]) =>
             t(
               {
+                trace_id: 'Trace ID',
                 domain: 'Domains',
                 proxy: 'Proxy',
                 method: 'Method',
@@ -424,6 +425,7 @@ const traffic = (() => {
       ' · ' +
       bytes(r.bytes) +
       '</p>';
+    if (r.trace_id) html += '<p class="hint">' + t('Trace ID') + ' <code>' + esc(r.trace_id) + '</code></p>';
     if (r.error) html += '<p class="tr-warn">' + esc(r.error) + '</p>';
     html +=
       '<div class="tr-controls tr-tabs">' +
@@ -565,12 +567,14 @@ const traffic = (() => {
 
   function open(arg) {
     let domain = '';
+    const [host, query] = (arg || '').split('?');
+    const trace = new URLSearchParams(query).get('trace');
     try {
-      domain = decodeURIComponent(arg || '');
+      domain = decodeURIComponent(host);
     } catch {
       /* пустой фильтр */
     }
-    fieldsUI('display', { domain });
+    fieldsUI('display', trace ? { domain, include: trace, scope: 'trace_id' } : { domain });
     fieldsUI('record', {});
     history = [0];
     dirty = paused = false;

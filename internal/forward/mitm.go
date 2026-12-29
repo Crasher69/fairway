@@ -15,7 +15,6 @@ import (
 
 	"fairway/internal/challenge"
 	"fairway/internal/i18n"
-	"fairway/internal/traffic"
 )
 
 // CertIssuer выпускает сертификаты доменов для разговора с клиентом.
@@ -89,7 +88,7 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 			return up.route // клиент закрыл соединение, прислал мусор или молчал
 		}
 
-		capture := s.Traffic.Begin(req, domain, target)
+		capture := s.trace(req, domain, target)
 		if s.Hooks != nil {
 			if answered, keep := s.hookAnswer(clientTLS, req, target, domain, capture); answered {
 				capture.Finish("plugin", 0, 0, 0, nil)
@@ -114,15 +113,17 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 // hookAnswer даёт плагинам посмотреть и поправить расшифрованный запрос.
 // answered — плагин ответил сам, и ответ уже у клиента; keep — соединение
 // с клиентом можно читать дальше.
-func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain string, capture *traffic.Capture) (answered, keep bool) {
+func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain string, capture *requestTrace) (answered, keep bool) {
 	// Плагину — полный URL, как в обычном HTTP-прокси.
 	req.URL.Scheme = "https"
 	req.URL.Host = target
+	started := time.Now()
 	resp := s.Hooks.OnRequest(domain, req)
 	if resp == nil {
 		return false, false
 	}
 	defer resp.Body.Close()
+	defer s.local(capture, domain, "plugin", resp.StatusCode, started, nil)
 	// Недочитанное тело запроса легло бы в начало следующего; большое
 	// дочитывать незачем — проще закрыть соединение.
 	drained := true
@@ -163,8 +164,8 @@ func isUpgrade(h http.Header) bool {
 // можно переустановить через кого угодно, и клиент этого не заметит. Это
 // и отличает MITM от прозрачного туннеля, где после «200 Connection
 // established» менять уже нечего.
-func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufio.Reader, req *http.Request, domain string, capture *traffic.Capture) Sample {
-	sample := up.route.sample(domain)
+func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufio.Reader, req *http.Request, domain string, capture *requestTrace) Sample {
+	sample := capture.sample(up.route, domain)
 	started := time.Now()
 
 	req.URL.Scheme = "https"
@@ -222,6 +223,8 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 				// знать, выполнила ли она запрос, а повторять POST вслепую опасно.
 				// Таймаут — не мёртвый keep-alive: запрос дошёл, и цель его,
 				// возможно, выполняет. POST после него не повторяется.
+				sample.ReconnectError = err.Error()
+				sample.ReconnectAfter = time.Since(started)
 				up.close()
 				_, connect, _, err = up.connection(upgrade != "")
 				sample.Connect = connect
@@ -262,7 +265,7 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 		if rewind != nil {
 			rewind()
 		}
-		sample = next.sample(domain)
+		sample = capture.sample(next, domain)
 	}
 	defer resp.Body.Close()
 

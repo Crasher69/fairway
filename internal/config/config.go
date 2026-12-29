@@ -184,7 +184,7 @@ type Proxy struct {
 	// ID — постоянный идентификатор (UUID), по нему прокси состоит в листах.
 	// Имя можно менять как угодно, привязки от этого не страдают. Прокси без
 	// id получает его при загрузке конфига.
-	ID   string `json:"id"`
+	ID   string `json:"id,omitempty"`
 	Name string `json:"name"`
 	// Scheme — http, https или socks5. Пусто означает http.
 	Scheme   string `json:"scheme,omitempty"`

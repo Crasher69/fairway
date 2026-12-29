@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Один язык фильтров для записи и просмотра, сами фильтры независимы.
 type Filter struct {
+	TraceID string `json:"trace_id,omitempty"`
 	Domain  string `json:"domain"`
 	Method  string `json:"method"`
 	Proxy   string `json:"proxy"`
@@ -21,13 +23,13 @@ type Filter struct {
 }
 
 func (f Filter) Validate() error {
-	for _, v := range []string{f.Domain, f.Method, f.Status, f.Proxy, f.Type, f.Scope, f.Include, f.Exclude} {
+	for _, v := range []string{f.TraceID, f.Domain, f.Method, f.Status, f.Proxy, f.Type, f.Scope, f.Include, f.Exclude} {
 		if len(v) > 1024 {
 			return fmt.Errorf("filter too long")
 		}
 	}
 	switch f.Scope {
-	case "", "url", "headers", "request", "response":
+	case "", "trace_id", "url", "headers", "request", "response":
 	default:
 		return fmt.Errorf("invalid search scope")
 	}
@@ -76,6 +78,9 @@ func headers(h http.Header) string {
 }
 
 func (f Filter) match(e *Entry) bool {
+	if f.TraceID != "" && f.TraceID != e.TraceID {
+		return false
+	}
 	if !f.acceptRequest(e.Domain, e.Method) || f.Proxy != "" && !strings.EqualFold(f.Proxy, e.Proxy) {
 		return false
 	}
@@ -94,6 +99,8 @@ func (f Filter) match(e *Entry) bool {
 	}
 	var text string
 	switch f.Scope {
+	case "trace_id":
+		text = e.TraceID
 	case "url":
 		text = e.URL
 	case "headers":
@@ -103,7 +110,7 @@ func (f Filter) match(e *Entry) bool {
 	case "response":
 		text = e.Response.text()
 	default:
-		text = strings.Join([]string{e.Method, e.URL, e.Proxy, strconv.Itoa(e.Status), e.Error, headers(e.Request.Headers), e.Request.text(), headers(e.Response.Headers), e.Response.text()}, "\n")
+		text = strings.Join([]string{e.TraceID, e.Method, e.URL, e.Proxy, strconv.Itoa(e.Status), e.Error, headers(e.Request.Headers), e.Request.text(), headers(e.Response.Headers), e.Response.text()}, "\n")
 	}
 	text = strings.ToLower(text)
 	for _, term := range words(f.Exclude) {
@@ -120,8 +127,11 @@ func (f Filter) match(e *Entry) bool {
 }
 
 type Query struct {
-	Filter Filter `json:"filter"`
-	Before uint64 `json:"before"`
+	After  uint64    `json:"after,omitempty"`
+	Since  time.Time `json:"since,omitempty"`
+	Limit  int       `json:"limit,omitempty"`
+	Filter Filter    `json:"filter"`
+	Before uint64    `json:"before"`
 }
 
 type Page struct {
@@ -143,6 +153,10 @@ func (r *Recorder) Search(ctx context.Context, q Query) Page {
 	entries := append([]*Entry(nil), r.entries...)
 	p := Page{Settings: r.settings, Count: len(entries), Used: r.used, Dropped: r.dropped, Revision: r.revision, Items: []Summary{}}
 	r.mu.Unlock()
+	limit := q.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
 	domains, proxies := map[string]bool{}, map[string]bool{}
 	for i := len(entries) - 1; i >= 0; i-- {
 		if ctx.Err() != nil {
@@ -157,10 +171,10 @@ func (r *Recorder) Search(ctx context.Context, q Query) Page {
 			proxies[e.Proxy] = true
 			p.Proxies = append(p.Proxies, e.Proxy)
 		}
-		if p.More || q.Before != 0 && e.ID >= q.Before || !q.Filter.match(e) {
+		if p.More || e.ID <= q.After || e.At.Before(q.Since) || q.Before != 0 && e.ID >= q.Before || !q.Filter.match(e) {
 			continue
 		}
-		if len(p.Items) == 100 {
+		if len(p.Items) == limit {
 			p.More = true
 			continue
 		}

@@ -40,11 +40,6 @@ func (r *Route) key() string {
 	return r.Name
 }
 
-// sample — заготовка замера для запроса через этот маршрут.
-func (r *Route) sample(domain string) Sample {
-	return Sample{Domain: domain, Upstream: r.Name, ProxyID: r.key()}
-}
-
 func (r *Route) release() {
 	if r != nil && r.Release != nil {
 		r.Release()

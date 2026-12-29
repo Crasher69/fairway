@@ -214,6 +214,7 @@ function toast(text) {
 // --- шапка и плитки ---
 
 async function refreshOverview() {
+  const generation = mcp.generation;
   const data = await api('api/overview');
   state.overview = data;
   document.querySelector('[data-view="traffic"]').classList.toggle('recording', data.recording);
@@ -239,6 +240,7 @@ async function refreshOverview() {
     applyLanguage(data.language);
     rerenderAll();
   }
+  if (!mcp.busy && generation === mcp.generation) renderMCP(data.mcp);
   renderOnboarding();
 }
 
@@ -525,6 +527,14 @@ function renderLog() {
     const proxy = document.createElement('td');
     proxy.className = 'name';
     proxy.textContent = e.proxy;
+    if (e.trace_id) {
+      const link = document.createElement('a');
+      link.className = 'sub';
+      link.textContent = '#' + e.attempt + ' · ' + e.trace_id.slice(0, 8);
+      link.title = t('Trace ID') + ' ' + e.trace_id + ' · ' + t('View traffic');
+      link.href = '#traffic/' + encodeURIComponent(e.domain) + '?trace=' + encodeURIComponent(e.trace_id);
+      proxy.append(link);
+    }
 
     const statusCell = cell(status, e.error || e.challenge || e.status >= 400 ? 'status-err' : '');
     if (e.error) statusCell.title = e.error;
@@ -736,6 +746,61 @@ async function refreshAccess() {
   $('password-clear').hidden = !cfg.password_set;
   fillProxyAuth(cfg.proxy_auth || {});
 }
+
+// --- MCP. Текущий статус приходит с обзором, несохранённый адрес
+// не должен сбрасываться при очередном опросе.
+const mcp = { current: null, busy: false, generation: 0, error: '' };
+
+function renderMCP(status) {
+  $('mcp-card').hidden = !status;
+  if (!status) return;
+  const { enabled, address, locked } = status;
+  const changed = !mcp.current || mcp.current.enabled !== enabled || mcp.current.address !== address;
+  if (changed) {
+    $('mcp-listen').value = address;
+    mcp.error = '';
+  }
+  mcp.current = status;
+  $('mcp-state').textContent = t(enabled ? 'Running' : 'Stopped');
+  $('mcp-state').className = 'badge ' + (enabled ? 'ok' : 'idle');
+  $('mcp-form').hidden = !!locked;
+  $('mcp-locked').hidden = !locked;
+  $('mcp-off').hidden = $('mcp-input').hidden = enabled;
+  $('mcp-url').hidden = !enabled;
+  const host = address.replace(/^(?:0\.0\.0\.0|\[::\])?:/, location.hostname + ':');
+  $('mcp-address').textContent = enabled ? 'http://' + host + '/mcp' : '';
+  $('mcp-listen').disabled = enabled || mcp.busy;
+  const toggle = $('mcp-toggle');
+  toggle.disabled = mcp.busy || !!locked;
+  toggle.className = enabled ? 'ghost danger' : 'primary';
+  toggle.textContent = t(enabled ? 'Disable MCP' : 'Enable MCP');
+  const error = mcp.error || status.error;
+  $('mcp-error').hidden = !error;
+  $('mcp-error').textContent = error || '';
+}
+
+$('mcp-form').onsubmit = async (event) => {
+  event.preventDefault();
+  if (mcp.busy || !mcp.current || mcp.current.locked) return;
+  const enabled = !mcp.current.enabled;
+  const address = $('mcp-listen').value.trim();
+  if (enabled && (!address || !confirm(t('Enable MCP on {address} without authentication?', { address })))) return;
+  mcp.busy = true;
+  mcp.error = '';
+  renderMCP(mcp.current);
+  try {
+    const status = await send('PUT', 'api/mcp', { enabled, address });
+    mcp.current = null;
+    renderMCP(status);
+    toast(t(status.enabled ? 'MCP enabled' : 'MCP disabled'));
+  } catch (err) {
+    mcp.error = err.message;
+  } finally {
+    mcp.busy = false;
+    mcp.generation++;
+    renderMCP(mcp.current);
+  }
+};
 
 // --- вход на прокси ---
 

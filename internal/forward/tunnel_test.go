@@ -167,6 +167,10 @@ func TestTunnelRetriesThroughAnotherUpstreamWhenTargetIsSilent(t *testing.T) {
 	if len(samples) != 2 {
 		t.Fatalf("ожидалось два замера (ошибка и успех), получено %d: %+v", len(samples), samples)
 	}
+	if samples[0].TraceID == "" || samples[0].TraceID != samples[1].TraceID ||
+		samples[0].Attempt != 1 || samples[1].Attempt != 2 {
+		t.Fatalf("CONNECT retries lost correlation with recording off: %+v", samples)
+	}
 	if samples[0].Upstream != "silent" || samples[0].Err == nil {
 		t.Errorf("молчащий прокси должен получить ошибку, замер: %+v", samples[0])
 	}

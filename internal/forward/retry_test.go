@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fairway/internal/traffic"
 )
 
 func TestIdempotent(t *testing.T) {
@@ -127,6 +129,11 @@ func TestMITMRetriesPostWhenNotConnected(t *testing.T) {
 		}
 		return &Route{Upstream: direct, Name: "alive", MITM: true}, nil
 	}
+	rec := new(traffic.Recorder)
+	rec.Configure(traffic.Settings{Enabled: true})
+	h.srv.Traffic = rec
+	attempts := make(chan Sample, 4)
+	h.srv.Observe = func(s Sample) { attempts <- s }
 	resp, err := h.client.Post(h.target.URL+"/", "text/plain", strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +142,12 @@ func TestMITMRetriesPostWhenNotConnected(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || string(body) != "принято" || hits.Load() != 1 {
 		t.Errorf("статус %d, тело %q, запросов к цели %d", resp.StatusCode, body, hits.Load())
+	}
+	waitFor(t, 3*time.Second, "missing retry trace", func() bool { return len(attempts) >= 2 && rec.Get(1) != nil })
+	first, second := <-attempts, <-attempts
+	if first.TraceID == "" || first.TraceID != second.TraceID || first.TraceID != rec.Get(1).TraceID ||
+		first.Attempt != 1 || second.Attempt != 2 || first.Upstream != "dead" || second.Upstream != "alive" {
+		t.Fatalf("wrong correlation: %+v then %+v, exchange %+v", first, second, rec.Get(1).Summary)
 	}
 }
 

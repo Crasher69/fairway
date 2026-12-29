@@ -63,6 +63,9 @@ func TestTrafficTransparent(t *testing.T) {
 				}
 				waitFor(t, 3*time.Second, "missing exchange", func() bool { return rec.Get(uint64(i)) != nil })
 				e := rec.Get(uint64(i))
+				if e.TraceID == "" || i > 1 && e.TraceID == rec.Get(1).TraceID {
+					t.Fatalf("missing or reused trace ID %q", e.TraceID)
+				}
 				if e.URL != req.URL.String() || e.Mode != mode || e.Request.Headers.Get("Authorization") != "Bearer test" || len(e.Response.Headers.Values("Set-Cookie")) != 2 ||
 					!bytes.Equal(e.Request.Body, payload) || !bytes.Equal(e.Response.Body, payload) || e.Request.Partial || e.Response.Partial {
 					t.Fatalf("bad entry: %+v", e.Summary)
@@ -77,11 +80,21 @@ func TestTrafficPluginReply(t *testing.T) {
 	rec := new(traffic.Recorder)
 	rec.Configure(traffic.Settings{Enabled: true})
 	h.srv.Hooks = new(fakeHooks)
+	local := make(chan Sample, 1)
+	h.srv.ObserveLocal = func(s Sample) { local <- s }
 	h.srv.Traffic = rec
 	resp, err := h.client.Get(h.target.URL + "/answer")
 	checkAnswered(t, resp, err)
 	waitFor(t, 3*time.Second, "missing plugin exchange", func() bool { return rec.Get(1) != nil })
 	e := rec.Get(1)
+	select {
+	case s := <-local:
+		if !s.Local || s.TraceID == "" || s.TraceID != e.TraceID {
+			t.Fatal(s)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing local event")
+	}
 	if e.Status != http.StatusTeapot || e.Proxy != "plugin" || string(e.Response.Body) != "from hook" {
 		t.Fatal(e.Summary)
 	}

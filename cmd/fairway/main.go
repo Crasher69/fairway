@@ -32,6 +32,7 @@ import (
 	"fairway/internal/fingerprint"
 	"fairway/internal/forward"
 	"fairway/internal/i18n"
+	"fairway/internal/mcpserver"
 	"fairway/internal/mitmca"
 	"fairway/internal/plugin"
 	"fairway/internal/proxypool"
@@ -56,6 +57,7 @@ func main() {
 	var (
 		proxyAddr      = flag.String("proxy", ":7770", "proxy listen address")
 		adminAddr      = flag.String("admin", "127.0.0.1:7771", "admin panel address (loopback only by default)")
+		mcpAddr        = flag.String("mcp", "", "initial MCP address, e.g. 127.0.0.1:7772 (no authentication); off locks MCP off")
 		configPath     = flag.String("config", "config.json", "config file; created if missing")
 		dataDir        = flag.String("data", "./data", "directory for the CA and rating snapshots")
 		pluginsDir     = flag.String("plugins", "", "plugins directory; empty — <data>/plugins")
@@ -153,6 +155,7 @@ func main() {
 	inspector := &traffic.Recorder{}
 
 	srv := &forward.Server{
+		ObserveLocal:    recorder.Observe,
 		Traffic:         inspector,
 		Pick:            router(pool),
 		Issuer:          issuer,
@@ -201,7 +204,7 @@ func main() {
 	} else {
 		logger.Printf(i18n.T("plugin cache disabled: %v"), err)
 	}
-	applyConfig := func(updated *config.Config) error {
+	apply := func(updated *config.Config, scanPlugins bool) error {
 		if err := pool.Apply(updated); err != nil {
 			return err
 		}
@@ -215,7 +218,9 @@ func main() {
 		}
 		currentConfig.Store(updated)
 		describe(logger, updated, pool)
-		plugins.Apply(updated)
+		if scanPlugins {
+			plugins.Apply(updated)
+		}
 		bus.Publish(events.ConfigApplied, events.ConfigAppliedData{
 			Proxies: len(updated.Proxies),
 			Lists:   len(updated.Lists),
@@ -224,6 +229,7 @@ func main() {
 		return nil
 	}
 
+	applyConfig := func(updated *config.Config) error { return apply(updated, true) }
 	adminSrv := &admin.Server{
 		Pool:      pool,
 		Ratings:   ratings,
@@ -242,9 +248,10 @@ func main() {
 	if len(upstreams) == 0 {
 		watcher := config.NewWatcher(*configPath, *pollInterval)
 		adminSrv.Editor = &config.Editor{
-			Path:    *configPath,
-			Current: readConfig,
-			Apply:   applyConfig,
+			Path:                   *configPath,
+			Current:                readConfig,
+			Apply:                  applyConfig,
+			ApplyWithoutPluginScan: func(updated *config.Config) error { return apply(updated, false) },
 			// Панель сохраняет и применяет сама — сторожу незачем
 			// применять ту же версию второй раз. Запись идёт под его
 			// замком, иначе опрос мог поймать файл до отметки.
@@ -263,9 +270,10 @@ func main() {
 	}
 	// Плагинам достаётся тот же редактор, что и панели: без файла конфига
 	// (-upstream) менять им нечего, и config.edit ответит ошибкой.
-	plugins.Host.Editor = adminSrv.Editor
 	adminSrv.Plugins = plugins
 	plugins.Apply(cfg)
+	mcpControl := mcpserver.Attach(ctx, adminSrv, logger, *dataDir, *mcpAddr)
+	plugins.Host.Editor = adminSrv.Editor.RestrictWhile(func() bool { return mcpControl.Status().Enabled })
 	go plugins.Run(ctx)
 	startAdmin(ctx, logger, *adminAddr, adminSrv)
 

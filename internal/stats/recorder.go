@@ -17,18 +17,25 @@ const DefaultCapacity = 5000
 
 // Event — одна строка живого лога.
 type Event struct {
-	At        time.Time `json:"at"`
-	Domain    string    `json:"domain"`
-	Proxy     string    `json:"proxy"`
-	Status    int       `json:"status"`
-	ConnectMS float64   `json:"connect_ms"`
-	TTFBMS    float64   `json:"ttfb_ms"`
-	TotalMS   float64   `json:"total_ms"`
-	Bytes     int64     `json:"bytes"`
-	Speed     float64   `json:"speed"`
-	Reused    bool      `json:"reused"`
-	Error     string    `json:"error,omitempty"`
-	Challenge string    `json:"challenge,omitempty"`
+	TraceID          string    `json:"trace_id,omitempty"`
+	Attempt          int       `json:"attempt,omitempty"`
+	ProxyID          string    `json:"proxy_id,omitempty"`
+	ClientGone       bool      `json:"client_gone,omitempty"`
+	ReconnectError   string    `json:"reconnect_error,omitempty"`
+	ReconnectAfterMS float64   `json:"reconnect_after_ms,omitempty"`
+	Local            bool      `json:"local,omitempty"`
+	At               time.Time `json:"at"`
+	Domain           string    `json:"domain"`
+	Proxy            string    `json:"proxy"`
+	Status           int       `json:"status"`
+	ConnectMS        float64   `json:"connect_ms"`
+	TTFBMS           float64   `json:"ttfb_ms"`
+	TotalMS          float64   `json:"total_ms"`
+	Bytes            int64     `json:"bytes"`
+	Speed            float64   `json:"speed"`
+	Reused           bool      `json:"reused"`
+	Error            string    `json:"error,omitempty"`
+	Challenge        string    `json:"challenge,omitempty"`
 }
 
 // Recorder хранит последние события и рассылает их подписчикам.
@@ -59,17 +66,24 @@ func New(capacity int) *Recorder {
 // делает минимум: одну запись в кольцо и неблокирующую рассылку.
 func (r *Recorder) Observe(s forward.Sample) {
 	event := Event{
-		At:        time.Now(),
-		Domain:    s.Domain,
-		Proxy:     s.Upstream,
-		Status:    s.Status,
-		ConnectMS: msOf(s.Connect),
-		TTFBMS:    msOf(s.TTFB),
-		TotalMS:   msOf(s.Duration),
-		Bytes:     s.Bytes,
-		Speed:     s.Throughput(),
-		Reused:    s.Reused,
-		Challenge: s.Challenge,
+		TraceID:          s.TraceID,
+		Attempt:          s.Attempt,
+		ProxyID:          s.ProxyID,
+		ClientGone:       s.ClientGone,
+		Local:            s.Local,
+		ReconnectError:   s.ReconnectError,
+		ReconnectAfterMS: msOf(s.ReconnectAfter),
+		At:               time.Now(),
+		Domain:           s.Domain,
+		Proxy:            s.Upstream,
+		Status:           s.Status,
+		ConnectMS:        msOf(s.Connect),
+		TTFBMS:           msOf(s.TTFB),
+		TotalMS:          msOf(s.Duration),
+		Bytes:            s.Bytes,
+		Speed:            s.Throughput(),
+		Reused:           s.Reused,
+		Challenge:        s.Challenge,
 	}
 	if s.Err != nil {
 		event.Error = s.Err.Error()
@@ -191,4 +205,22 @@ func (r *Recorder) Subscribers() int {
 
 func msOf(d time.Duration) float64 {
 	return float64(d.Microseconds()) / 1000
+}
+
+// Trace возвращает только оставшиеся в кольце попытки в порядке отправки.
+func (r *Recorder) Trace(id string) []Event {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := []Event{}
+	n := r.capacity
+	if !r.filled {
+		n = r.next
+	}
+	for i := n; i > 0; i-- {
+		event := r.ring[(r.next-i+r.capacity)%r.capacity]
+		if event.TraceID == id && id != "" {
+			out = append(out, event)
+		}
+	}
+	return out
 }
