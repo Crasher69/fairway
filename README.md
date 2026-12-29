@@ -342,6 +342,41 @@ failed to parse. Imported proxies can go straight into a list.
 Tables have search, and so does the proxy picker for lists: with fifty
 upstreams there is no other way.
 
+## Traffic
+
+Open **Traffic** for completed exchanges, or select a domain in **Monitoring**
+and click **View traffic**. This only sets the display filter. To record just
+that domain, expand **Recording filters**, choose **Copy display filters**,
+then **Start recording** (or **Apply to new requests** during recording).
+An empty recording filter covers all domains. Recording is off at startup.
+
+- Recording is shared across the process. Display filters and pause are local
+  to the tab. Selecting a row pauses updates. Stopping keeps the buffer.
+  Clearing removes entries for everyone. Stopping, clearing or applying new
+  recording settings discards unfinished exchanges from the previous session.
+- Separate domains and words with spaces or commas. Domain patterns such as
+  `*.example.com` are supported. Keywords are case-insensitive. All search terms
+  must match, any exclusion vetoes a match. Search URLs, headers, request or
+  response bodies, or all fields. Try including `orders` and excluding
+  `metrics health`. Domain and method are checked before copying. Other recording
+  filters are applied before retaining a completed entry.
+- For HTTP and MITM HTTPS the inspector shows parsed incoming requests and
+  responses after plugin processing. Wire framing and original header order
+  are not retained. Internal retries share a row with the final proxy.
+  Opaque CONNECT tunnels have only destination and timing/size metadata.
+  WebSocket frames are not captured.
+- The in-memory buffer holds up to 5,000 exchanges within an approximate
+  128 MiB budget, oldest evicted first. Up to 128 HTTP exchanges can be
+  copied concurrently. Skips are counted. Each body is limited to its first
+  256 KiB with a partial indicator. Gzip and deflate previews have the same
+  decoded limit. Search covers captured content only. Base64 represents the
+  original captured bytes. These limits do not truncate forwarded traffic.
+
+**No masking.** Anyone with panel access can read URLs, passwords, cookies,
+tokens and bodies. Use a trusted local panel or SSH tunnel. Stop recording and
+clear the buffer after debugging. Entries and filters stay out of the config
+and ratings files.
+
 ## Plugins
 
 Plugins are WebAssembly modules that fairway runs in a sandbox on any OS:

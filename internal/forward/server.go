@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fairway/internal/i18n"
+	"fairway/internal/traffic"
 )
 
 // Server принимает подключения как обычный HTTP/HTTPS прокси.
@@ -34,6 +35,7 @@ type Server struct {
 	Authorize func(login, password string, ok bool) bool
 	// Observe вызывается по завершении каждого запроса. Может быть nil.
 	Observe func(Sample)
+	Traffic *traffic.Recorder
 	// Issuer выпускает сертификаты для расшифровки TLS. Без него правило
 	// mitm: true не действует — соединение просто туннелируется.
 	Issuer CertIssuer
@@ -144,6 +146,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		upConn net.Conn
 		sample Sample
 	)
+	if capture := s.Traffic.Begin(r, domain, ""); capture != nil {
+		defer func() { finishTraffic(capture, sample) }()
+	}
 	for {
 		sample = route.sample(domain)
 		upConn, err = s.dialTunnel(r.Context(), route, target, &sample)
@@ -346,9 +351,16 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	domain := domainOf(r.Host)
 	started := time.Now()
+	var sample Sample
+	capture := s.Traffic.Begin(r, domain, "")
+	if capture != nil {
+		defer func() { finishTraffic(capture, sample) }()
+	}
 
 	if s.Hooks != nil {
 		if resp := s.Hooks.OnRequest(domain, r); resp != nil {
+			capture.Response(resp)
+			sample.Upstream = "plugin"
 			writeHookResponse(w, resp)
 			return
 		}
@@ -356,6 +368,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	route, err := s.Pick(domain, nil)
 	if err != nil {
+		sample.Err = err
 		http.Error(w, i18n.T("no upstream available: ")+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -368,9 +381,8 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// не повторяется ничего: оно уже могло уйти по частям, и собрать его
 	// заново не из чего.
 	var (
-		avoid  []string
-		sample Sample
-		resp   *http.Response
+		avoid []string
+		resp  *http.Response
 	)
 	var (
 		firstByte time.Time
@@ -408,6 +420,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.Hooks != nil {
 		s.Hooks.OnResponse(domain, r, resp)
 	}
+	capture.Response(resp)
 
 	respHeader := w.Header()
 	for k, vv := range resp.Header {
@@ -431,6 +444,10 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sample.Duration = time.Since(started)
 	s.observe(sample)
+}
+
+func finishTraffic(c *traffic.Capture, s Sample) {
+	c.Finish(s.Upstream, s.Connect, s.TTFB, s.Bytes, s.Err)
 }
 
 // writeHookResponse отдаёт клиенту ответ, который плагин дал вместо цели.

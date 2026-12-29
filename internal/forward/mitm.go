@@ -15,6 +15,7 @@ import (
 
 	"fairway/internal/challenge"
 	"fairway/internal/i18n"
+	"fairway/internal/traffic"
 )
 
 // CertIssuer выпускает сертификаты доменов для разговора с клиентом.
@@ -88,8 +89,10 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 			return up.route // клиент закрыл соединение, прислал мусор или молчал
 		}
 
+		capture := s.Traffic.Begin(req, domain, target)
 		if s.Hooks != nil {
-			if answered, keep := s.hookAnswer(clientTLS, req, target, domain); answered {
+			if answered, keep := s.hookAnswer(clientTLS, req, target, domain, capture); answered {
+				capture.Finish("plugin", 0, 0, 0, nil)
 				if !keep {
 					return up.route
 				}
@@ -97,7 +100,8 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 			}
 		}
 
-		sample := s.roundTrip(up, clientTLS, clientReader, req, domain)
+		sample := s.roundTrip(up, clientTLS, clientReader, req, domain, capture)
+		finishTraffic(capture, sample)
 		s.observe(sample)
 
 		// После 101 соединение отдано под WebSocket и уже отработало целиком.
@@ -110,7 +114,7 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 // hookAnswer даёт плагинам посмотреть и поправить расшифрованный запрос.
 // answered — плагин ответил сам, и ответ уже у клиента; keep — соединение
 // с клиентом можно читать дальше.
-func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain string) (answered, keep bool) {
+func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain string, capture *traffic.Capture) (answered, keep bool) {
 	// Плагину — полный URL, как в обычном HTTP-прокси.
 	req.URL.Scheme = "https"
 	req.URL.Host = target
@@ -128,6 +132,7 @@ func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain s
 		req.Body.Close()
 	}
 	resp.Close = resp.Close || req.Close || !drained
+	capture.Response(resp)
 	if err := resp.Write(client); err != nil {
 		return true, false
 	}
@@ -158,7 +163,7 @@ func isUpgrade(h http.Header) bool {
 // можно переустановить через кого угодно, и клиент этого не заметит. Это
 // и отличает MITM от прозрачного туннеля, где после «200 Connection
 // established» менять уже нечего.
-func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufio.Reader, req *http.Request, domain string) Sample {
+func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufio.Reader, req *http.Request, domain string, capture *traffic.Capture) Sample {
 	sample := up.route.sample(domain)
 	started := time.Now()
 
@@ -265,6 +270,7 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 	sample.TTFB = ttfb
 
 	if resp.StatusCode == http.StatusSwitchingProtocols {
+		capture.Response(resp)
 		// Цель согласилась на WebSocket: дальше это не HTTP, а два потока
 		// байт. Отдаём клиенту 101 и копируем в обе стороны, пока одна из
 		// сторон не закроется. Замер — за всю жизнь сокета.
@@ -281,6 +287,7 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 		header = resp.Header.Clone()
 		s.Hooks.OnResponse(domain, req, resp)
 	}
+	capture.Response(resp)
 
 	// Начало тела запоминается по дороге к клиенту: по нему видно, не
 	// подсунул ли сайт вместо содержимого страницу проверки.

@@ -37,6 +37,7 @@ import (
 	"fairway/internal/proxypool"
 	"fairway/internal/rating"
 	"fairway/internal/stats"
+	"fairway/internal/traffic"
 )
 
 var version = "dev"
@@ -149,8 +150,10 @@ func main() {
 
 	issuer := mitmca.NewIssuer(ca)
 	recorder := stats.New(*historySize)
+	inspector := &traffic.Recorder{}
 
 	srv := &forward.Server{
+		Traffic:         inspector,
 		Pick:            router(pool),
 		Issuer:          issuer,
 		DialTimeout:     *dialTimeout,
@@ -225,6 +228,7 @@ func main() {
 		Pool:      pool,
 		Ratings:   ratings,
 		Recorder:  recorder,
+		Traffic:   inspector,
 		Issuer:    issuer,
 		CA:        ca,
 		Config:    readConfig,

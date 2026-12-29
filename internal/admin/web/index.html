@@ -47,6 +47,7 @@
     </a>
     <nav class="tabs">
       <button class="tab active" data-view="monitor" data-t>Monitoring</button>
+      <button class="tab" data-view="traffic" data-t>Traffic</button>
       <button class="tab" data-view="proxies" data-t>Proxies</button>
       <button class="tab" data-view="lists" data-t>Lists</button>
       <button class="tab" data-view="rules" data-t>Domains</button>
@@ -139,6 +140,7 @@
         <div id="detail" hidden>
           <div class="detail-head">
             <h1 id="domain-title"></h1>
+            <a class="ghost button-link small" id="traffic-link" href="#traffic" data-t>View traffic</a>
             <a class="ghost button-link small" id="rule-edit-link" href="#rules" data-t>Rule</a>
           </div>
           <div class="rule" id="rule"></div>
@@ -674,9 +676,54 @@
     </div>
   </div>
 
+  <main class="page" id="view-traffic" hidden>
+    <div class="page-head">
+      <h1 data-t>Traffic</h1>
+      <span class="badge idle" id="tr-state"></span>
+      <span class="hint" id="tr-count"></span>
+      <span class="spacer"></span>
+      <button class="ghost" id="tr-clear" data-t>Clear buffer</button>
+      <button class="primary" id="tr-toggle" disabled data-t>Start recording</button>
+    </div>
+    <p id="tr-error" role="alert" hidden></p>
+    <details class="card" id="tr-record">
+      <summary><b data-t>Recording filters</b> <span class="hint" id="tr-active"></span></summary>
+      <p class="hint" data-t>Shared by all panel users. Headers and bodies are stored unmasked in memory until cleared, evicted or restarted. Up to 5,000 entries, 128 MB total, 256 KB per body.</p>
+      <div id="tr-record-fields" class="tr-fields"></div>
+      <div class="tr-controls">
+        <button id="tr-copy" class="ghost small" data-t>Copy display filters</button>
+        <button id="tr-reset-record" class="ghost small" data-t>Reset draft</button>
+        <button id="tr-apply" class="primary small" disabled data-t>Apply to new requests</button>
+      </div>
+    </details>
+    <section class="card">
+      <div class="tr-controls">
+        <h2 data-t>Display filters</h2>
+        <span class="spacer"></span>
+        <button class="ghost small" id="tr-reset" data-t>Reset filters</button>
+        <button class="ghost small" id="tr-pause" data-t>Pause display</button>
+      </div>
+      <div id="tr-display-fields" class="tr-fields"></div>
+      <p class="hint" data-t>Separate words and domains with spaces or commas. Match all search terms, exclude any. Domains support *.example.com.</p>
+    </section>
+    <datalist id="tr-domains"></datalist>
+    <datalist id="tr-proxies"></datalist>
+    <div class="card tr-split">
+      <div id="tr-log">
+        <div id="tr-rows"></div>
+        <p id="tr-empty" class="hint" role="status"></p>
+        <div id="tr-pager" class="tr-controls">
+          <button class="ghost small" id="tr-prev" data-t>Newer</button>
+          <button class="ghost small" id="tr-next" data-t>Older</button>
+        </div>
+      </div>
+      <section id="tr-detail" hidden></section>
+    </div>
+  </main>
   <div id="toast" class="toast" hidden></div>
 
   <script src="i18n.js"></script>
+  <script src="traffic.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

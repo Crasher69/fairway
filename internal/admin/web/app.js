@@ -70,7 +70,8 @@ function rerenderAll() {
     renderChart();
   }
   if (state.overview) refreshOverview().catch(() => {});
-  if (currentView && !['monitor', 'cert', 'access', 'plugins', 'plugin'].includes(currentView)) refreshSettings().catch(() => {});
+  if (currentView === 'traffic') traffic.translate();
+  if (currentView && !['monitor', 'traffic', 'cert', 'access', 'plugins', 'plugin'].includes(currentView)) refreshSettings().catch(() => {});
   // Подписи формы и страница плагина — на новом языке.
   if (currentView === 'plugin') plugins.formFor = plugins.frameFor = null;
   refreshPlugins().catch(() => {});
@@ -142,6 +143,7 @@ let loginMode = 'password';
 async function showLogin() {
   if (loginShown) return;
   loginShown = true;
+  traffic.close();
   try {
     loginMode = (await (await fetch('api/auth')).json()).mode;
   } catch (e) {}
@@ -214,6 +216,7 @@ function toast(text) {
 async function refreshOverview() {
   const data = await api('api/overview');
   state.overview = data;
+  document.querySelector('[data-view="traffic"]').classList.toggle('recording', data.recording);
   $('version').textContent = data.version;
   $('requests').textContent = data.requests.toLocaleString(locale());
   $('proxies').textContent = data.proxies;
@@ -319,6 +322,7 @@ function selectDomain(domain) {
   $('empty').hidden = true;
   $('detail').hidden = false;
   $('domain-title').textContent = domain;
+  $('traffic-link').href = '#traffic/' + encodeURIComponent(domain);
   refreshDomains();
   refreshDomain();
   loadEvents().then(openStream);
@@ -1376,7 +1380,7 @@ window.addEventListener('resize', renderChart);
 
 // --- вкладки ---
 
-const views = ['monitor', 'proxies', 'lists', 'rules', 'cert', 'access', 'plugins', 'plugin'];
+const views = ['monitor', 'traffic', 'proxies', 'lists', 'rules', 'cert', 'access', 'plugins', 'plugin'];
 
 let currentView = null;
 
@@ -1390,8 +1394,10 @@ function showView(hash) {
   // Прокрутка от прошлой вкладки не должна оставаться: иначе новая
   // открывается с середины.
   if (currentView && currentView !== name) window.scrollTo(0, 0);
+  if (currentView === 'traffic') traffic.close();
   currentView = name;
-  if (name === 'plugin') openPluginPage(decodeURIComponent(arg));
+  if (name === 'traffic') traffic.open(arg);
+  else if (name === 'plugin') openPluginPage(decodeURIComponent(arg));
   else if (name === 'plugins') refreshPlugins().catch(showConfigError);
   else if (name === 'cert') refreshCert().catch(showConfigError);
   else if (name === 'access') refreshAccess().catch(showConfigError);

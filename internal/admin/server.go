@@ -22,6 +22,7 @@ import (
 	"fairway/internal/proxypool"
 	"fairway/internal/rating"
 	"fairway/internal/stats"
+	"fairway/internal/traffic"
 )
 
 // Server отдаёт API и статику админки.
@@ -29,6 +30,7 @@ type Server struct {
 	Pool     *proxypool.Pool
 	Ratings  *rating.Registry
 	Recorder *stats.Recorder
+	Traffic  *traffic.Recorder
 	Issuer   *mitmca.Issuer
 	CA       *mitmca.CA
 	// Config отдаёт актуальный конфиг: он меняется на лету, поэтому функция,
@@ -59,6 +61,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/proxies", s.proxies)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/stream", s.stream)
+	inspector := s.trafficHandler()
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
+		mux.Handle(method+" /api/traffic/", inspector)
+	}
 	mux.HandleFunc("GET /api/config", s.config)
 	mux.HandleFunc("POST /api/config/reload", s.reload)
 	mux.HandleFunc("POST /api/proxies", s.addProxy)
@@ -131,6 +137,7 @@ type overviewResponse struct {
 	ConfigPath string    `json:"config_path"`
 	ProxyAddr  string    `json:"proxy_addr"`
 	Editable   bool      `json:"editable"`
+	Recording  bool      `json:"recording"`
 	// DefaultList и AllowDirect — для подсказки «как начать»: панель должна
 	// понимать, дойдёт ли трафик до прокси без единого правила.
 	DefaultList string `json:"default_list"`
@@ -157,6 +164,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		Lists:       len(cfg.Lists),
 		Domains:     len(cfg.Domains),
 		Watchers:    s.Recorder.Subscribers(),
+		Recording:   s.Traffic.Enabled(),
 		ProxyAddr:   s.ProxyAddr,
 		DefaultList: cfg.Defaults.List,
 		AllowDirect: cfg.Defaults.AllowDirect,
