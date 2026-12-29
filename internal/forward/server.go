@@ -73,9 +73,9 @@ type Server struct {
 type Hooks interface {
 	// OnRequest может поменять запрос на месте. Ответ не nil — вместо
 	// цели отвечает плагин, и запрос никуда не уходит. URL запроса полный.
-	OnRequest(domain string, req *http.Request) *http.Response
+	OnRequest(domain string, req *http.Request, capture *traffic.Capture) *http.Response
 	// OnResponse может поменять ответ на месте; req — ушедший запрос.
-	OnResponse(domain string, req *http.Request, resp *http.Response)
+	OnResponse(domain string, req *http.Request, resp *http.Response, capture *traffic.Capture)
 }
 
 const defaultDialTimeout = 15 * time.Second
@@ -366,7 +366,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Hooks != nil {
-		if resp := s.Hooks.OnRequest(domain, r); resp != nil {
+		if resp := s.Hooks.OnRequest(domain, r, capture.Capture); resp != nil {
 			capture.Response(resp)
 			sample.Upstream = "plugin"
 			writeHookResponse(w, resp)
@@ -429,7 +429,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 	sample.Status = resp.StatusCode
 	if s.Hooks != nil {
-		s.Hooks.OnResponse(domain, r, resp)
+		s.Hooks.OnResponse(domain, r, resp, capture.Capture)
 	}
 	capture.Response(resp)
 

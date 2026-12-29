@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fairway/internal/config"
@@ -108,6 +109,10 @@ type fetchResponse struct {
 	Body    []byte              `json:"body"`
 }
 
+// Счётчики принадлежат одному запуску плагина и общие для его рабочих
+// экземпляров. Фиксированный размер ограничивает память независимо от гостя.
+type hookCounters [512]atomic.Uint64
+
 // dispatch выполняет вызов плагина. Выполняется в горутине плагина, поэтому
 // поля экземпляра здесь можно менять без замков.
 func (in *instance) dispatch(ctx context.Context, req hostRequest) (any, error) {
@@ -128,6 +133,36 @@ func (in *instance) dispatch(ctx context.Context, req hostRequest) (any, error) 
 	}
 
 	switch req.Method {
+	case "hooks.count", "hooks.counts":
+		if err := need(Requests); err != nil {
+			return nil, err
+		}
+		if in.counters == nil {
+			return nil, errors.New("not a hook")
+		}
+		if req.Method == "hooks.counts" {
+			values := make([]uint64, len(in.counters))
+			for i := range in.counters {
+				values[i] = in.counters[i].Load()
+			}
+			return values, nil
+		}
+		var indexes []int
+		if len(req.Params) > 4096 {
+			return nil, errors.New("too many counters")
+		}
+		if err := decode(&indexes); err != nil {
+			return nil, err
+		}
+		for _, i := range indexes {
+			if i < 0 || i >= len(in.counters) {
+				return nil, errors.New("invalid counter")
+			}
+		}
+		for _, i := range indexes {
+			in.counters[i].Add(1)
+		}
+		return nil, nil
 	case "log":
 		var p logParams
 		if err := decode(&p); err != nil {

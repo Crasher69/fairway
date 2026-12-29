@@ -44,6 +44,7 @@ func (r *Recorder) Status() Status {
 }
 
 type Summary struct {
+	Modified  bool      `json:"modified,omitempty"`
 	TraceID   string    `json:"trace_id,omitempty"`
 	ID        uint64    `json:"id"`
 	At        time.Time `json:"at"`
@@ -70,7 +71,27 @@ type Message struct {
 	DecodeError bool        `json:"decode_error,omitempty"`
 }
 
+type Change struct {
+	Plugin string   `json:"plugin"`
+	Side   string   `json:"side"`
+	Fields []string `json:"fields"`
+}
+
+type RequestVersion struct {
+	Message
+	Method string `json:"method"`
+	URL    string `json:"url"`
+}
+type ResponseVersion struct {
+	Message
+	Status int `json:"status"`
+}
+
+// Request и Response сохраняют прежнюю семантику — то, что видел клиент.
 type Entry struct {
+	Changes        []Change         `json:"changes,omitempty"`
+	RequestAfter   *RequestVersion  `json:"request_after,omitempty"`
+	ResponseBefore *ResponseVersion `json:"response_before,omitempty"`
 	Summary
 	Request  Message `json:"request"`
 	Response Message `json:"response"`
@@ -165,6 +186,7 @@ func (r *Recorder) Get(id uint64) *Entry {
 // tap копирует только байты, которые и так читаются форвардером.
 // RoundTrip может вернуть ответ до завершения отправки запроса.
 type tap struct {
+	encoding string
 	io.ReadCloser
 	recorder    *Recorder
 	session     *session
@@ -197,7 +219,11 @@ func (c *Capture) watch(m *Message, body *io.ReadCloser, length int64, transfer 
 	if *body == nil || *body == http.NoBody {
 		return nil
 	}
-	t := &tap{ReadCloser: *body, length: length, recorder: c.recorder, session: c.session}
+	// При правке заголовков поток может уже записываться для другой версии.
+	if prior, ok := (*body).(*tap); ok && prior.session == c.session && prior.encoding == m.Headers.Get("Content-Encoding") {
+		return prior
+	}
+	t := &tap{encoding: m.Headers.Get("Content-Encoding"), ReadCloser: *body, length: length, recorder: c.recorder, session: c.session}
 	*body = t
 	return t
 }
@@ -258,10 +284,13 @@ func (m *Message) decode() {
 }
 
 type Capture struct {
-	recorder          *Recorder
-	session           *session
-	entry             Entry
-	request, response *tap
+	recorder                        *Recorder
+	session                         *session
+	entry                           Entry
+	request, response               *tap
+	after, before                   *tap
+	original                        *ResponseVersion
+	requestChanged, responseChanged bool
 }
 
 // target задан для расшифрованного HTTPS. CONNECT остаётся только метаданными.
@@ -309,6 +338,41 @@ func (r *Recorder) Begin(req *http.Request, domain, target string) *Capture {
 	return c
 }
 
+// Changed отмечает только применённые правки в порядке обработки.
+func (c *Capture) Changed(plugin, side string, fields ...string) {
+	if c == nil || len(fields) == 0 {
+		return
+	}
+	c.entry.Modified = true
+	c.entry.Changes = append(c.entry.Changes, Change{Plugin: plugin, Side: side, Fields: fields})
+	if side == "request" {
+		c.requestChanged = true
+	} else {
+		c.responseChanged = true
+	}
+}
+
+// Снимок после плагинов, до транспортной обработки заголовков.
+func (c *Capture) AfterRequest(req *http.Request) {
+	if c == nil || !c.requestChanged {
+		return
+	}
+	v := &RequestVersion{Method: req.Method, URL: req.URL.String(), Message: Message{Protocol: req.Proto, Headers: req.Header.Clone()}}
+	c.entry.RequestAfter = v
+	c.after = c.watch(&v.Message, &req.Body, req.ContentLength, req.TransferEncoding)
+	if req.Host != "" {
+		v.Headers.Set("Host", req.Host)
+	}
+}
+
+func (c *Capture) BeforeResponse(resp *http.Response) {
+	if c == nil {
+		return
+	}
+	c.original = &ResponseVersion{Status: resp.StatusCode, Message: Message{Protocol: resp.Proto, Headers: resp.Header.Clone()}}
+	c.before = c.watch(&c.original.Message, &resp.Body, resp.ContentLength, resp.TransferEncoding)
+}
+
 func (c *Capture) Response(resp *http.Response) {
 	if c == nil {
 		return
@@ -316,10 +380,30 @@ func (c *Capture) Response(resp *http.Response) {
 	e := &c.entry
 	e.Status = resp.StatusCode
 	e.Type = strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
+	if c.responseChanged {
+		e.ResponseBefore = c.original
+	}
+	if c.original != nil && !c.responseChanged && resp.Body == c.before {
+		e.Response = c.original.Message
+		c.response = c.before
+		return
+	}
 	e.Response = Message{Protocol: resp.Proto, Headers: resp.Header.Clone()}
 	if resp.StatusCode != 101 {
 		c.response = c.watch(&e.Response, &resp.Body, resp.ContentLength, resp.TransferEncoding)
 	}
+}
+
+// При правке одних заголовков обе версии ссылаются на одну копию тела.
+// Считаем её в лимите ровно один раз.
+func (m *Message) finishVersion(t, baseTap *tap, base *Message) int {
+	if t == nil || t != baseTap {
+		return m.finish(t)
+	}
+	size := m.finish(nil)
+	m.Body, m.Decoded = base.Body, base.Decoded
+	m.Partial, m.DecodeError = base.Partial, base.DecodeError
+	return size
 }
 
 // Finish вызывается один раз на клиентский обмен, независимо от числа
@@ -346,6 +430,15 @@ func (c *Capture) Finish(proxy string, connect, ttfb time.Duration, n int64, err
 	}
 	e.size = 512 + len(e.TraceID) + len(e.Domain) + len(e.Method) + len(e.URL) + len(e.Type) + len(proxy) + len(e.Error)
 	e.size += e.Request.finish(c.request) + e.Response.finish(c.response)
+	if v := e.RequestAfter; v != nil {
+		e.size += v.finishVersion(c.after, c.request, &e.Request) + len(v.Method) + len(v.URL) + 128
+	}
+	if v := e.ResponseBefore; v != nil {
+		e.size += v.finishVersion(c.before, c.response, &e.Response) + 128
+	}
+	for _, ch := range e.Changes {
+		e.size += len(ch.Plugin) + len(ch.Side) + 80 + 32*len(ch.Fields)
+	}
 	if n == 0 && c.response != nil {
 		e.Bytes = c.response.n
 	}

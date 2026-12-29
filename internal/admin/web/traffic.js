@@ -12,6 +12,7 @@ const traffic = (() => {
     status: 'All statuses',
     proxy: 'All proxies',
     type: 'Content type',
+    plugin: 'Changed by plugin (* for any)',
   };
   const options = {
     scope: { trace_id: 'Trace ID', url: 'URL', headers: 'Headers', request: 'Request body', response: 'Response body' },
@@ -35,6 +36,7 @@ const traffic = (() => {
     dirty = false,
     side = 'response',
     format = 'text';
+  let version = '';
   let history = [0];
   let detailKey = '';
 
@@ -128,6 +130,7 @@ const traffic = (() => {
                 exclude: 'Exclude any word',
                 scope: 'Search in',
                 type: 'Content type',
+                plugin: 'Changed by plugin (* for any)',
                 status: 'Status',
               }[k]
             ) +
@@ -256,6 +259,7 @@ const traffic = (() => {
         '</time><b>' +
         esc(row.method) +
         '</b><span class="tr-path"><strong>' +
+        (row.modified ? '<span class="tr-modified" title="' + t('Plugin changes') + '">Δ</span> ' : '') +
         marked(row.domain) +
         '</strong><small>' +
         marked(path || '/') +
@@ -298,6 +302,7 @@ const traffic = (() => {
         return;
       }
       detail = entry;
+      version = '';
       box.scrollTop = 0;
       format = 'text';
       const scope = values('display').scope;
@@ -398,17 +403,57 @@ const traffic = (() => {
     return JSON.stringify([lang, $tr('display-include').value, $tr('display-scope').value]);
   }
 
+  function changesHTML(r, before, after, chosen) {
+    const edits = (r.changes || []).filter((c) => c.side === side);
+    if (!edits.length) return '';
+    const labels = {
+      headers: 'Headers', method: 'Method', url: 'URL', body: 'Body',
+      status: 'Status', generated: 'Generated response', decoded: 'Decompressed body',
+    };
+    let html = '<div class="tr-edits"><b>' + t('Plugin changes') + '</b>';
+    for (const edit of edits)
+      html += '<div><code>' + esc(edit.plugin) + '</code> · ' +
+        edit.fields.map((f) => t(labels[f] || f)).join(', ') + '</div>';
+    if (!before || !after) return html + '</div>';
+    html += '<div class="tr-controls">' +
+      [['before', 'Before plugins'], ['after', 'After plugins']].map(([key, title]) =>
+        '<button class="small" data-version="' + key + '" aria-pressed="' + (key === chosen) + '">' +
+        t(title) + '</button>').join('') + '</div>';
+    const diff = (prev, next) => {
+      if (JSON.stringify(prev) === JSON.stringify(next)) return '';
+      // При добавлении ещё одного Set-Cookie прежние значения остаются.
+      let prefix = 0;
+      while (prefix < prev.length && prev[prefix] === next[prefix]) prefix++;
+      return [
+        ...prev.slice(prefix).map((v) => '<div class="tr-removed">− ' + marked(v) + '</div>'),
+        ...next.slice(prefix).map((v) => '<div class="tr-added">+ ' + marked(v) + '</div>'),
+      ].join('');
+    };
+    if (side === 'request') html += diff([r.method + ' ' + r.url], [after.method + ' ' + after.url]);
+    else html += diff([String(before.status)], [String(r.status)]);
+    const old = before.headers || {}, next = after.headers || {};
+    const lines = (h, k) => (Object.hasOwn(h, k) ? h[k] : []).map((v) => k + ': ' + v);
+    for (const k of new Set([...Object.keys(old), ...Object.keys(next)]))
+      html += diff(lines(old, k), lines(next, k));
+    return html + '</div>';
+  }
+
   function renderDetail() {
     if (!detail) return;
     detailKey = currentDetailKey();
     const r = detail,
       box = $tr('detail'),
       tunnel = r.mode === 'CONNECT';
+    const chosen = version || (side === 'request' ? 'before' : 'after');
+    const before = side === 'request' ? r.request : r.response_before;
+    const after = side === 'request' ? r.request_after : r.response;
+    const msg = (chosen === 'before' ? before : after) || r[side];
+    const url = msg?.url || r.url;
     let html =
       '<div class="tr-controls"><b>' +
-      esc(r.method) +
+      esc(msg?.method || r.method) +
       '</b>' +
-      badge(r) +
+      badge(msg?.status ? {status: msg.status} : r) +
       '<span class="hint">' +
       esc(r.mode) +
       '</span><span class="spacer"></span><span class="hint">#' +
@@ -417,7 +462,7 @@ const traffic = (() => {
       clock(r.at) +
       '</span></div>' +
       '<div class="tr-url">' +
-      marked(r.url) +
+      marked(url) +
       '</div><p class="hint">' +
       esc(r.proxy) +
       ' · ' +
@@ -444,6 +489,7 @@ const traffic = (() => {
             (tunnel && key !== 'timing' ? 'disabled' : '') +
             '>' +
             t(title) +
+            ((r.changes || []).some((c) => c.side === key) ? ' Δ' : '') +
             '</button>'
         )
         .join('') +
@@ -464,14 +510,14 @@ const traffic = (() => {
           .join('') +
         '</dl>';
     } else {
-      const msg = r[side];
+      html += changesHTML(r, before, after, chosen);
       if (!msg.protocol && !msg.headers && !msg.body)
         html += '<p class="hint">' + t('No upstream response.') + '</p>';
       else {
         if (side === 'request') {
           let params = [];
           try {
-            params = [...new URL(r.url).searchParams];
+            params = [...new URL(url).searchParams];
           } catch {}
           if (params.length)
             html +=
@@ -501,10 +547,19 @@ const traffic = (() => {
           paused = true;
           status();
           side = b.dataset.side;
+          version = '';
           format = 'text';
           renderDetail();
         })
     );
+    box.querySelectorAll('[data-version]').forEach((b) => {
+      b.onclick = () => {
+        paused = true;
+        status();
+        version = b.dataset.version;
+        renderDetail();
+      };
+    });
     box.querySelectorAll('[data-format]').forEach(
       (b) =>
         (b.onclick = () => {

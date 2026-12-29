@@ -343,6 +343,7 @@ func (m *Manager) reconcile(ctx context.Context, cfg *config.Config) {
 				func() *instance { return m.newInstance(w, j) },
 				func(format string, args ...any) { pluginLogf(m.Logger, j, name, format, args...) })
 			w.inst.hooks = w.hooks
+			w.inst.counters = &w.hooks.counters
 		}
 		runCtx, cancel := context.WithCancel(ctx)
 		w.cancel, w.done = cancel, make(chan struct{})

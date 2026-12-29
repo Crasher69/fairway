@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"fairway/internal/traffic"
 )
 
 // fakeHooks — обработчик как у плагина: добавляет заголовок, на /answer
@@ -18,11 +20,12 @@ type fakeHooks struct {
 	seen []string
 }
 
-func (f *fakeHooks) OnRequest(domain string, req *http.Request) *http.Response {
+func (f *fakeHooks) OnRequest(domain string, req *http.Request, capture *traffic.Capture) *http.Response {
 	f.mu.Lock()
 	f.seen = append(f.seen, domain+" "+req.URL.String())
 	f.mu.Unlock()
 	if req.URL.Path == "/answer" {
+		capture.Changed("fake", "response", "generated")
 		body := "from hook"
 		return &http.Response{
 			StatusCode:    http.StatusTeapot,
@@ -34,10 +37,14 @@ func (f *fakeHooks) OnRequest(domain string, req *http.Request) *http.Response {
 		}
 	}
 	req.Header.Set("X-Hook", "request")
+	capture.Changed("fake", "request", "headers")
+	capture.AfterRequest(req)
 	return nil
 }
 
-func (f *fakeHooks) OnResponse(domain string, req *http.Request, resp *http.Response) {
+func (f *fakeHooks) OnResponse(domain string, req *http.Request, resp *http.Response, capture *traffic.Capture) {
+	capture.BeforeResponse(resp)
+	capture.Changed("fake", "response", "body", "headers")
 	data, _ := io.ReadAll(resp.Body)
 	data = []byte(strings.ReplaceAll(string(data), "target", "hooked"))
 	resp.Body = io.NopCloser(strings.NewReader(string(data)))

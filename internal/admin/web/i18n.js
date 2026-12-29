@@ -11,6 +11,8 @@
 
 const DICTIONARIES = {
   ru: {
+    'Save settings for {name} and restart the plugin?': 'Сохранить настройки {name} и перезапустить плагин?',
+    'Invalid settings': 'Некорректные настройки',
     // --- header and tabs ---
     'Monitoring': 'Мониторинг',
     'Proxies': 'Прокси',
@@ -65,6 +67,12 @@ const DICTIONARIES = {
     'All proxies': 'Все прокси',
     'Content type': 'Тип содержимого',
     'Headers': 'Заголовки',
+    'Changed by plugin (* for any)': 'Изменил плагин (* — любой)',
+    'Plugin changes': 'Изменения плагинов',
+    'Generated response': 'Ответ создан плагином',
+    'Decompressed body': 'Распаковка тела',
+    'Before plugins': 'До плагинов',
+    'After plugins': 'После плагинов',
     'Request body': 'Тело запроса',
     'Query parameters': 'Параметры URL',
     'Response body': 'Тело ответа',

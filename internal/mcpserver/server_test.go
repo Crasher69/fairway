@@ -173,7 +173,14 @@ func TestTraceAndTraffic(t *testing.T) {
 	req := httptest.NewRequest("GET", "http://example.com/abc", nil)
 	capture := p.Traffic.Begin(req, "example.com", "example.com:80")
 	capture.SetTraceID("xyz")
+	req.Header.Set("X-Rule", "after")
+	capture.Changed("header-rules", "request", "headers")
+	capture.AfterRequest(req)
 	resp := &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("привет")), ContentLength: 12}
+	resp.Header.Set("X-Origin", "before")
+	capture.BeforeResponse(resp)
+	resp.Header.Del("X-Origin")
+	capture.Changed("header-rules", "response", "headers")
 	capture.Response(resp)
 	io.ReadAll(resp.Body)
 	go func() {
@@ -193,6 +200,12 @@ func TestTraceAndTraffic(t *testing.T) {
 		{"search_traffic", `{"after":1}`, `"items":[]`},
 		{"get_exchange", `{"id":1,"parts":["response.body"],"limit":5}`, `"next_offset":4`},
 		{"get_exchange", `{"id":1,"raw":true}`, `"encoding":"base64"`},
+		{"get_exchange", `{"id":1}`, `"plugin":"header-rules"`},
+		{"get_exchange", `{"id":1,"parts":["request_after.headers"]}`, `"X-Rule":["after"]`},
+		{"get_exchange", `{"id":1,"parts":["response_before.headers"]}`, `"X-Origin":["before"]`},
+		{"get_exchange", `{"id":1,"parts":["response_before.body"],"limit":5}`, `"next_offset":4`},
+		{"search_traffic", `{"filter":{"plugin":"header-rules","scope":"headers","include":"after before"}}`, `"modified":true`},
+		{"search_traffic", `{"filter":{"plugin":"other"}}`, `"items":[]`},
 	} {
 		if out := call(t, c, tc.name, tc.input, true); !strings.Contains(out, tc.contains) {
 			t.Fatalf("%s: %s", tc.name, out)

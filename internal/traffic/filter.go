@@ -11,6 +11,7 @@ import (
 
 // Один язык фильтров для записи и просмотра, сами фильтры независимы.
 type Filter struct {
+	Plugin  string `json:"plugin,omitempty"`
 	TraceID string `json:"trace_id,omitempty"`
 	Domain  string `json:"domain"`
 	Method  string `json:"method"`
@@ -23,7 +24,7 @@ type Filter struct {
 }
 
 func (f Filter) Validate() error {
-	for _, v := range []string{f.TraceID, f.Domain, f.Method, f.Status, f.Proxy, f.Type, f.Scope, f.Include, f.Exclude} {
+	for _, v := range []string{f.Plugin, f.TraceID, f.Domain, f.Method, f.Status, f.Proxy, f.Type, f.Scope, f.Include, f.Exclude} {
 		if len(v) > 1024 {
 			return fmt.Errorf("filter too long")
 		}
@@ -94,6 +95,18 @@ func (f Filter) match(e *Entry) bool {
 	if f.Type != "" && !strings.Contains(e.Type, strings.ToLower(f.Type)) {
 		return false
 	}
+	if name := strings.TrimSpace(f.Plugin); name != "" {
+		found := false
+		for _, ch := range e.Changes {
+			if name == "*" || strings.EqualFold(name, ch.Plugin) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
 	if f.Include == "" && f.Exclude == "" {
 		return true
 	}
@@ -111,6 +124,28 @@ func (f Filter) match(e *Entry) bool {
 		text = e.Response.text()
 	default:
 		text = strings.Join([]string{e.TraceID, e.Method, e.URL, e.Proxy, strconv.Itoa(e.Status), e.Error, headers(e.Request.Headers), e.Request.text(), headers(e.Response.Headers), e.Response.text()}, "\n")
+	}
+	if v := e.RequestAfter; v != nil {
+		switch f.Scope {
+		case "url":
+			text += "\n" + v.URL
+		case "headers":
+			text += "\n" + headers(v.Headers)
+		case "request":
+			text += "\n" + v.text()
+		case "":
+			text += "\n" + strings.Join([]string{v.Method, v.URL, headers(v.Headers), v.text()}, "\n")
+		}
+	}
+	if v := e.ResponseBefore; v != nil {
+		switch f.Scope {
+		case "headers":
+			text += "\n" + headers(v.Headers)
+		case "response":
+			text += "\n" + v.text()
+		case "":
+			text += "\n" + strings.Join([]string{strconv.Itoa(v.Status), headers(v.Headers), v.text()}, "\n")
+		}
 	}
 	text = strings.ToLower(text)
 	for _, term := range words(f.Exclude) {

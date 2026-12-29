@@ -134,7 +134,7 @@ func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain s
 	req.URL.Scheme = "https"
 	req.URL.Host = target
 	started := time.Now()
-	resp := s.Hooks.OnRequest(domain, req)
+	resp := s.Hooks.OnRequest(domain, req, capture.Capture)
 	if resp == nil {
 		return false, false
 	}
@@ -304,7 +304,7 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 	status, header := resp.StatusCode, resp.Header
 	if s.Hooks != nil {
 		header = resp.Header.Clone()
-		s.Hooks.OnResponse(domain, req, resp)
+		s.Hooks.OnResponse(domain, req, resp, capture.Capture)
 	}
 	capture.Response(resp)
 

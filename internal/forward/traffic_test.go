@@ -95,6 +95,9 @@ func TestTrafficPluginReply(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing local event")
 	}
+	if !e.Modified || e.ResponseBefore != nil || len(e.Changes) != 1 || e.Changes[0].Fields[0] != "generated" {
+		t.Fatal(e.Changes)
+	}
 	if e.Status != http.StatusTeapot || e.Proxy != "plugin" || string(e.Response.Body) != "from hook" {
 		t.Fatal(e.Summary)
 	}
@@ -128,5 +131,20 @@ func TestTrafficLargeMITMPost(t *testing.T) {
 		if !m.Partial || !bytes.Equal(m.Body, payload[:traffic.BodyLimit]) {
 			t.Fatal("invalid captured prefix")
 		}
+	}
+}
+
+func TestMITMTrafficVersions(t *testing.T) {
+	h := newMITMHarness(t, hookTarget)
+	rec := new(traffic.Recorder)
+	rec.Configure(traffic.Settings{Enabled: true})
+	h.srv.Hooks = new(fakeHooks)
+	h.srv.Traffic = rec
+	resp, err := h.client.Get(h.target.URL + "/page")
+	checkHooked(t, resp, err)
+	waitFor(t, 3*time.Second, "missing exchange", func() bool { return rec.Get(1) != nil })
+	e := rec.Get(1)
+	if e.RequestAfter == nil || e.RequestAfter.Headers.Get("X-Hook") != "request" || e.Request.Headers.Get("X-Hook") != "" || e.ResponseBefore == nil || string(e.ResponseBefore.Body) != "from target" || string(e.Response.Body) != "from hooked" {
+		t.Fatalf("MITM versions: %+v", e)
 	}
 }

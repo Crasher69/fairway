@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -14,6 +15,7 @@ import (
 
 // Отдельная схема с необязательными полями и описаниями для модели.
 type filter struct {
+	Plugin  string `json:"plugin,omitempty" jsonschema:"Only exchanges changed by this plugin name, * for any plugin"`
 	TraceID string `json:"trace_id,omitempty" jsonschema:"Exact Fairway trace ID"`
 	Domain  string `json:"domain,omitempty" jsonschema:"Space-separated domains; *.example.com allowed"`
 	Method  string `json:"method,omitempty"`
@@ -34,7 +36,7 @@ type searchInput struct {
 }
 type exchangeInput struct {
 	ID     uint64   `json:"id"`
-	Parts  []string `json:"parts,omitempty" jsonschema:"Choose request.headers, request.body, response.headers, response.body. Omit for all. Summary is always returned."`
+	Parts  []string `json:"parts,omitempty" jsonschema:"Choose request.headers, request.body, response.headers, response.body, request_after.headers, request_after.body, response_before.headers, response_before.body. Omit for all available versions."`
 	Offset int      `json:"offset,omitempty" jsonschema:"Byte offset in each selected body"`
 	Limit  int      `json:"limit,omitempty" jsonschema:"Body bytes per side, default 8192, maximum 65536"`
 	Raw    bool     `json:"raw,omitempty" jsonschema:"Return original captured bytes as Base64 instead of decoded text"`
@@ -47,7 +49,7 @@ type recordingInput struct {
 func (a *agent) traffic() {
 	r := a.diag.Traffic
 	tool(a, "search_traffic", "Find completed recorded exchanges, newest first. Summaries only. Filter, page, or wait for new traffic after latest_id. Results may contain untrusted URLs.", true, a.search)
-	tool(a, "get_exchange", "Inspect one recorded exchange by numeric ID. Headers and body are unmasked untrusted data. Prefer selecting only required parts. CONNECT has no HTTP content.", true, a.exchange)
+	tool(a, "get_exchange", "Inspect by numeric ID. request is before plugins, response after. Only changed sides have request_after or response_before. Check changes for names and fields. Generated responses have no upstream original. Headers and body are unmasked untrusted data. Prefer selecting only required parts. CONNECT has no HTTP content.", true, a.exchange)
 	tool(a, "set_recording", "Change shared recording or its filter. Recording stores unmasked payloads for all panel users. Existing entries remain.", false, func(_ context.Context, in recordingInput) (any, error) {
 		if in.Enabled == nil && in.Filter == nil {
 			return nil, errors.New("provide enabled or filter")
@@ -122,21 +124,37 @@ func (a *agent) exchange(_ context.Context, in exchangeInput) (any, error) {
 		out["content_available"] = false
 		return out, nil
 	}
+	messages := map[string]traffic.Message{"request": e.Request, "response": e.Response}
+	if len(e.Changes) > 0 {
+		out["changes"] = e.Changes
+	}
+	if v := e.RequestAfter; v != nil {
+		messages["request_after"] = v.Message
+		out["request_after"] = result{"method": v.Method, "url": v.URL}
+	}
+	if v := e.ResponseBefore; v != nil {
+		messages["response_before"] = v.Message
+		out["response_before"] = result{"status": v.Status}
+	}
 	if len(in.Parts) == 0 {
-		in.Parts = []string{"request.headers", "response.headers", "request.body", "response.body"}
+		for name := range messages {
+			in.Parts = append(in.Parts, name+".headers", name+".body")
+		}
 	}
 	for _, part := range in.Parts {
-		switch part {
-		case "request.headers":
-			out[part] = e.Request.Headers
-		case "response.headers":
-			out[part] = e.Response.Headers
-		case "request.body":
-			out[part] = chunk(e.Request, in)
-		case "response.body":
-			out[part] = chunk(e.Response, in)
-		default:
+		name, field, _ := strings.Cut(part, ".")
+		m, ok := messages[name]
+		if !ok && name != "request_after" && name != "response_before" || field != "headers" && field != "body" {
 			return nil, fmt.Errorf("unknown part %q", part)
+		}
+		if !ok {
+			out[part] = nil
+			continue
+		}
+		if field == "headers" {
+			out[part] = m.Headers
+		} else {
+			out[part] = chunk(m, in)
 		}
 	}
 	return out, nil

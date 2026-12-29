@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 
 	"fairway/internal/challenge"
 	"fairway/internal/i18n"
+	"fairway/internal/traffic"
 )
 
 // Ограничения обработки запросов.
@@ -94,6 +97,7 @@ type responseEdit struct {
 
 // hookPool — экземпляры модуля, обслуживающие запросы одного плагина.
 type hookPool struct {
+	counters hookCounters
 	name     string
 	hooks    Hooks
 	dir      string
@@ -149,6 +153,7 @@ func (p *hookPool) spawn(delay time.Duration) {
 	}
 	for {
 		w := p.spawnInstance()
+		w.counters = &p.counters
 		err := w.start(ctx, p.dir)
 		if err == nil {
 			err = w.send(ctx, initTimeout, guestMessage{Type: messageInit, Settings: p.settings})
@@ -306,7 +311,7 @@ func (p *hookPool) noteError(what string, err error) {
 // правки сломавшегося плагина.
 //
 // URL запроса должен быть полным (схема и хост).
-func (m *Manager) OnRequest(domain string, req *http.Request) *http.Response {
+func (m *Manager) OnRequest(domain string, req *http.Request, capture *traffic.Capture) *http.Response {
 	pools := m.matching(domain, func(h *Hooks) bool { return h.Request })
 	respBodies := m.matching(domain, func(h *Hooks) bool { return h.Response && h.Body })
 	if len(respBodies) > 0 {
@@ -318,6 +323,9 @@ func (m *Manager) OnRequest(domain string, req *http.Request) *http.Response {
 	}
 	if len(pools) == 0 {
 		return nil
+	}
+	if capture != nil {
+		defer capture.AfterRequest(req)
 	}
 	// Вход на сам прокси — не дело плагинов: заголовок уходит вместе с
 	// остальными hop-by-hop, но видеть его им незачем.
@@ -343,11 +351,21 @@ func (m *Manager) OnRequest(domain string, req *http.Request) *http.Response {
 				p.noteError(i18n.T("request hook"), err)
 				continue
 			}
+			capture.Changed(p.name, "response", "generated")
 			return resp
 		}
 		if reply.Request != nil {
 			if err := reply.Request.apply(req, view, &body, p.hooks.Body); err != nil {
 				p.noteError(i18n.T("request hook"), err)
+			} else if capture != nil {
+				fields := changedFields(view.Headers, req.Header, view.Body, body.data, p.hooks.Body)
+				if view.Method != req.Method {
+					fields = append(fields, "method")
+				}
+				if view.URL != displayURL(req.URL) {
+					fields = append(fields, "url")
+				}
+				capture.Changed(p.name, "request", fields...)
 			}
 		}
 	}
@@ -356,7 +374,7 @@ func (m *Manager) OnRequest(domain string, req *http.Request) *http.Response {
 
 // OnResponse пропускает ответ через плагины, которые его обрабатывают.
 // req — запрос в том виде, в каком ушёл к цели.
-func (m *Manager) OnResponse(domain string, req *http.Request, resp *http.Response) {
+func (m *Manager) OnResponse(domain string, req *http.Request, resp *http.Response, capture *traffic.Capture) {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return // дальше не HTTP
 	}
@@ -364,14 +382,20 @@ func (m *Manager) OnResponse(domain string, req *http.Request, resp *http.Respon
 	if len(pools) == 0 {
 		return
 	}
+	capture.BeforeResponse(resp)
 	reqView := viewRequest(req)
 	body := responseBody{resp: resp, head: req.Method == http.MethodHead}
 	for _, p := range pools {
 		// Тело — первым: распакованное, оно теряет Content-Encoding, и
 		// плагин должен видеть заголовки уже без него.
 		var view hookResponse
+		buffered := body.buffered
+		encoding := resp.Header.Get("Content-Encoding")
 		if p.hooks.Body {
 			view.Body, view.BodySkipped = body.load()
+		}
+		if !buffered && body.buffered && encoding != "" {
+			capture.Changed(p.name, "response", "decoded")
 		}
 		view.Status, view.Headers = resp.StatusCode, resp.Header.Clone()
 		reply, err := p.invoke(guestMessage{Type: messageResponse, Request: reqView, Response: &view})
@@ -382,10 +406,27 @@ func (m *Manager) OnResponse(domain string, req *http.Request, resp *http.Respon
 		if reply != nil && reply.Response != nil {
 			if err := reply.Response.apply(resp, &body, p.hooks.Body); err != nil {
 				p.noteError(i18n.T("response hook"), err)
+			} else if capture != nil {
+				fields := changedFields(view.Headers, resp.Header, view.Body, body.data, p.hooks.Body)
+				if view.Status != resp.StatusCode {
+					fields = append(fields, "status")
+				}
+				capture.Changed(p.name, "response", fields...)
 			}
 		}
 	}
 	body.finish()
+}
+
+func changedFields(before, after http.Header, oldBody, newBody []byte, withBody bool) []string {
+	var fields []string
+	if !maps.EqualFunc(before, after, slices.Equal[[]string]) {
+		fields = append(fields, "headers")
+	}
+	if withBody && !bytes.Equal(oldBody, newBody) {
+		fields = append(fields, "body")
+	}
+	return fields
 }
 
 // matching — запущенные плагины, которые обрабатывают домен.
@@ -426,6 +467,9 @@ func displayURL(u *url.URL) string {
 // apply вносит правку плагина в запрос. Хост и схему менять нельзя: под
 // домен уже выбран маршрут, а в MITM и соединение с целью.
 func (e *requestEdit) apply(req *http.Request, view *hookRequest, body *requestBody, bodyAllowed bool) error {
+	if e.Method != "" && e.Method != req.Method && !validToken(e.Method) {
+		return i18n.Errorf("bad method %q", e.Method)
+	}
 	if e.URL != "" && e.URL != view.URL {
 		u, err := url.Parse(e.URL)
 		if err != nil {
@@ -438,12 +482,9 @@ func (e *requestEdit) apply(req *http.Request, view *hookRequest, body *requestB
 		req.URL.Path, req.URL.RawPath, req.URL.RawQuery = u.Path, u.RawPath, u.RawQuery
 	}
 	if e.Method != "" && e.Method != req.Method {
-		if !validToken(e.Method) {
-			return i18n.Errorf("bad method %q", e.Method)
-		}
 		req.Method = e.Method
 	}
-	if e.Headers != nil {
+	if e.Headers != nil && !maps.EqualFunc(e.Headers, view.Headers, slices.Equal[[]string]) {
 		h := cleanHeaders(e.Headers)
 		req.Header = h
 	}
@@ -493,7 +534,7 @@ func (e *responseEdit) apply(resp *http.Response, body *responseBody, bodyAllowe
 		resp.StatusCode = e.Status
 		resp.Status = fmt.Sprintf("%d %s", e.Status, http.StatusText(e.Status))
 	}
-	if e.Headers != nil {
+	if e.Headers != nil && !maps.EqualFunc(e.Headers, resp.Header, slices.Equal[[]string]) {
 		length := resp.Header.Values("Content-Length")
 		encoding := resp.Header.Values("Content-Encoding")
 		resp.Header = cleanHeaders(e.Headers)

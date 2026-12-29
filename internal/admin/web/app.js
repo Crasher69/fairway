@@ -1129,7 +1129,7 @@ function openPluginPage(name) {
   plugins.current = name;
   plugins.formFor = null;
   plugins.frameFor = null;
-  $('plugin-frame').srcdoc = '';
+  $('plugin-frame').removeAttribute('srcdoc');
   refreshPlugins().then(refreshPluginLog).catch(showConfigError);
 }
 
@@ -1340,6 +1340,7 @@ $('plugin-settings').onsubmit = (event) => {
     return;
   }
   plugins.formFor = null; // после сохранения — форма из того, что принял сервер
+  plugins.frameFor = null;
   savePlugin(plugins.current, { settings }, t('Settings saved, the plugin restarts'));
 };
 
@@ -1368,9 +1369,8 @@ async function refreshPluginLog() {
 // --- страница самого плагина в iframe ---
 
 // Страница плагина вставляется через srcdoc в iframe без allow-same-origin:
-// у её скриптов нет ни cookie панели, ни доступа к API. Всё, что ей можно, —
-// вызвать свой плагин через window.fairway.call: запрос уходит сообщением
-// в панель, панель передаёт его плагину и возвращает ответ.
+// у её скриптов нет ни cookie панели, ни доступа к API. Вызовы передаются своему
+// плагину. Для сохранения его настроек панель сама запрашивает согласие.
 const PLUGIN_BRIDGE = `<script>(() => {
   let seq = 0;
   const waiting = new Map();
@@ -1390,11 +1390,12 @@ const PLUGIN_BRIDGE = `<script>(() => {
   window.fairway = {
     lang: __LANG__,
     theme: __THEME__,
+    saveSettings(settings) { return this.call('$saveSettings', settings); },
     call(method, params) {
       return new Promise((resolve, reject) => {
         const id = ++seq;
         waiting.set(id, [resolve, reject]);
-        parent.postMessage({ fairway: 'call', id, method, params }, '*');
+        parent.postMessage({ fairway: 'call', name: __NAME__, id, method, params }, '*');
       });
     },
   };
@@ -1419,20 +1420,29 @@ async function renderPluginFrame(p) {
   $('plugin-ui-stopped').hidden = p.state === 'running';
   if (!p.has_ui || plugins.frameFor === p.name) return;
   plugins.frameFor = p.name;
+  // Отдельное окно исключает запоздалые сообщения предыдущей страницы.
+  const previous = $('plugin-frame');
+  const frame = previous.cloneNode(false);
+  frame.removeAttribute('srcdoc');
+  frame.style.height = '';
+  previous.replaceWith(frame);
   const resp = await fetch('api/plugins/' + encodeURIComponent(p.name) + '/ui');
+  if (!frame.isConnected) return;
   if (!resp.ok) {
     card.hidden = true;
     return;
   }
   const html = await resp.text();
+  if (!frame.isConnected || plugins.frameFor !== p.name || currentView !== 'plugin') return;
   const bridge = PLUGIN_BRIDGE
+    .replace('__NAME__', JSON.stringify(p.name))
     .replace('__LANG__', JSON.stringify(lang))
     .replaceAll('__THEME__', JSON.stringify(isDark() ? 'dark' : 'light'));
   // Мост — до скриптов плагина: они могут звать fairway сразу. Но после
   // <!doctype>: всё, что стоит перед ним, переводит страницу в режим quirks.
   const doctype = html.match(/^\s*<!doctype[^>]*>/i);
   const at = doctype ? doctype[0].length : 0;
-  $('plugin-frame').srcdoc = html.slice(0, at) + bridge + html.slice(at);
+  frame.srcdoc = html.slice(0, at) + bridge + html.slice(at);
 }
 
 window.addEventListener('message', (event) => {
@@ -1445,9 +1455,28 @@ window.addEventListener('message', (event) => {
   }
   if (msg.fairway !== 'call') return;
   const name = plugins.frameFor;
-  send('POST', 'api/plugins/' + encodeURIComponent(name) + '/call', { method: String(msg.method || ''), params: msg.params ?? null })
-    .then((result) => frame.contentWindow.postMessage({ id: msg.id, result }, '*'))
-    .catch((err) => frame.contentWindow.postMessage({ id: msg.id, error: String(err.message || err) }, '*'));
+  if (msg.name !== name || currentView !== 'plugin' || plugins.current !== name) return;
+  const reply = (data) => {
+    if (frame.isConnected && plugins.frameFor === name) frame.contentWindow.postMessage({ id: msg.id, ...data }, '*');
+  };
+  const save = msg.method === '$saveSettings';
+  const url = 'api/plugins/' + encodeURIComponent(name);
+  send('POST', url + '/call', { method: save ? 'validate' : String(msg.method || ''), params: msg.params ?? null })
+    .then(async (result) => {
+      if (save) {
+        if (!frame.isConnected || plugins.frameFor !== name || currentView !== 'plugin' || plugins.current !== name) return;
+        if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error(t('Invalid settings'));
+        if (!confirm(t('Save settings for {name} and restart the plugin?', {name}))) return reply({ result: false });
+        const resp = await send('PUT', url, { settings: result });
+        plugins.list = resp.plugins || [];
+        if (plugins.frameFor === name) {
+          plugins.formFor = null;
+          renderPluginPage();
+        }
+      }
+      reply({ result: save ? true : result });
+    })
+    .catch((err) => reply({ error: String(err.message || err) }));
 });
 
 refreshPlugins().catch(() => {});

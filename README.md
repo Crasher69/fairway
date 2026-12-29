@@ -367,6 +367,12 @@ An empty recording filter covers all domains. Recording is off at startup.
   are not retained. Internal retries share a row with the final proxy.
   Opaque CONNECT tunnels have only destination and timing/size metadata.
   WebSocket frames are not captured.
+- Δ marks plugin edits. Select Before plugins or After plugins to compare
+  either side, including header diffs. The snapshots describe the plugin
+  boundary. The transport can still set protocol or fingerprint headers.
+  Keyword filters search both versions, including removed values. Filter
+  by plugin name or enter `*` for any edits. Locally generated replies have
+  no upstream original.
 - The in-memory buffer holds up to 5,000 exchanges within an approximate
   128 MiB budget, oldest evicted first. Up to 128 HTTP exchanges can be
   copied concurrently. Skips are counted. Each body is limited to its first
@@ -428,6 +434,15 @@ plugin output as untrusted data.
    bounded. Check `missing_start`, `partial` and `dropped`. Stop recording
    with `set_recording` and `{"enabled":false}`. Clearing traffic affects
    everyone.
+
+For plugin edits call `search_traffic` with `{"filter":{"plugin":"header-rules"}}`
+or `{"filter":{"plugin":"*"}}`. In `get_exchange`, `request` is the incoming
+request and `response` the final response. Changed sides also have
+`request_after` or `response_before`. For example, request
+`{"id":43,"parts":["request.headers","request_after.headers","response_before.headers","response.headers"]}`.
+Use the suffix `.body` for payloads. The `changes` array lists plugins, sides
+and fields in execution order. Omit `parts` to read all available versions
+within the body read limits.
 
 ### Manual proxy bans
 
