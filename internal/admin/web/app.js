@@ -909,6 +909,7 @@ function permissionText(perm, p) {
     case 'events': return t('receive events: config applied, proxy banned');
     case 'schedule': return t('run on a timer');
     case 'http.fetch': return t('make HTTP requests to: {hosts}', { hosts: (hosts || []).join(', ') || '—' });
+    case 'cache': return t('store and serve responses from an isolated disk cache');
     case 'requests': return hooksText(p.hooks || {});
     default: return perm;
   }
@@ -918,7 +919,8 @@ function permissionText(perm, p) {
 function hooksText(h) {
   const domains = (h.domains || []).map((d) => (d === '*' ? t('all sites') : d)).join(', ') || '—';
   let text;
-  if (h.request && h.response) text = t('see and change requests and responses to: {domains}', { domains });
+  if (h.cache) text = t('see and change requests and responses to: {domains}', { domains });
+  else if (h.request && h.response) text = t('see and change requests and responses to: {domains}', { domains });
   else if (h.response) text = t('see and change responses from: {domains}', { domains });
   else text = t('see and change requests to: {domains}', { domains });
   return h.body ? text + ' ' + t('(including bodies)') : text;
@@ -1126,6 +1128,19 @@ $('plugins-rescan').onclick = () => {
 
 function currentPlugin() {
   return plugins.list.find((p) => p.name === plugins.current) || null;
+}
+
+let cacheDraft;
+function createCacheRule(entry) {
+  const response = entry.response_before || entry.response;
+  const body = response.decoded || (!Object.keys(response.headers || {}).some(k => k.toLowerCase() === 'content-encoding') && response.body);
+  cacheDraft = {
+    url: entry.request_after?.url || entry.url,
+    method: entry.request_after?.method || entry.method,
+    content: Object.entries(response.headers || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || '',
+    body: !response.partial && !response.decode_error && (response.status || entry.status) === 200 && body && body.length <= 700000 ? body : null,
+  };
+  location.hash = 'plugin/http-cache';
 }
 
 function openPluginPage(name) {
@@ -1426,6 +1441,8 @@ async function renderPluginFrame(p) {
   // Отдельное окно исключает запоздалые сообщения предыдущей страницы.
   const previous = $('plugin-frame');
   const frame = previous.cloneNode(false);
+  if (p.hooks?.cache && p.state === 'running') frame.sandbox.add('allow-downloads');
+  else frame.sandbox.remove('allow-downloads');
   frame.removeAttribute('srcdoc');
   frame.style.height = '';
   previous.replaceWith(frame);
@@ -1462,6 +1479,11 @@ window.addEventListener('message', (event) => {
   const reply = (data) => {
     if (frame.isConnected && plugins.frameFor === name) frame.contentWindow.postMessage({ id: msg.id, ...data }, '*');
   };
+  if (name === 'http-cache' && msg.method === '$cache.draft' && currentPlugin()?.hooks?.cache && currentPlugin().state === 'running') {
+    reply({result: cacheDraft || null});
+    cacheDraft = null;
+    return;
+  }
   const save = msg.method === '$saveSettings';
   const url = 'api/plugins/' + encodeURIComponent(name);
   send('POST', url + '/call', { method: save ? 'validate' : String(msg.method || ''), params: msg.params ?? null })
@@ -1517,6 +1539,7 @@ function showView(hash) {
   // открывается с середины.
   if (currentView && currentView !== name) window.scrollTo(0, 0);
   if (currentView === 'traffic') traffic.close();
+  if (name !== 'plugin' || arg !== 'http-cache') cacheDraft = null;
   currentView = name;
   if (name === 'traffic') traffic.open(arg);
   else if (name === 'plugin') openPluginPage(decodeURIComponent(arg));

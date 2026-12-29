@@ -89,9 +89,14 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 		}
 
 		capture := s.trace(req, domain, target)
-		if s.Hooks != nil {
+		if s.Hooks != nil || s.Cache != nil {
 			if answered, keep := s.hookAnswer(clientTLS, req, target, domain, capture); answered {
-				capture.Finish("plugin", 0, 0, 0, nil)
+				source := "plugin"
+				if capture.cache != nil {
+					source = "cache"
+				}
+				capture.finishCache(nil)
+				capture.Finish(source, 0, 0, 0, nil)
 				if !keep {
 					return up.route
 				}
@@ -101,12 +106,25 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 
 		// Внутри одного CONNECT есть собственный keep-alive. Ручной запрет
 		// проверяем до отправки следующего запроса, даже если маршрут уже выдан.
-		if s.ManuallyBanned != nil && s.ManuallyBanned(domain, up.route.key()) {
+		if up.route == nil || s.ManuallyBanned != nil && s.ManuallyBanned(domain, up.route.key()) {
 			started := time.Now()
 			up.close()
 			var avoid []string
-			next, pickErr := s.nextRoute(domain, up.route, &avoid)
+			var next *Route
+			var pickErr error
+			if up.route == nil {
+				next, pickErr = s.Pick(domain, nil)
+			} else {
+				next, pickErr = s.nextRoute(domain, up.route, &avoid)
+			}
 			if pickErr != nil {
+				if stale := capture.cache.Fallback("router"); stale != nil {
+					s.writeLocalTLS(clientTLS, req, domain, capture, stale, "cache")
+					capture.finishCache(nil)
+					capture.Finish("cache", 0, 0, stale.ContentLength, nil)
+					return nil
+				}
+				capture.finishCache(pickErr)
 				writeGatewayError(clientTLS, pickErr)
 				capture.Finish("router", 0, 0, 0, pickErr)
 				s.local(capture, domain, "router", gatewayStatus(pickErr), started, pickErr)
@@ -116,6 +134,7 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 		}
 
 		sample := s.roundTrip(up, clientTLS, clientReader, req, domain, capture)
+		capture.finishCache(sample.Err)
 		finishTraffic(capture, sample)
 		s.observe(sample)
 
@@ -133,13 +152,28 @@ func (s *Server) hookAnswer(client net.Conn, req *http.Request, target, domain s
 	// Плагину — полный URL, как в обычном HTTP-прокси.
 	req.URL.Scheme = "https"
 	req.URL.Host = target
-	started := time.Now()
-	resp := s.Hooks.OnRequest(domain, req, capture.Capture)
-	if resp == nil {
-		return false, false
+	if s.Hooks != nil {
+		if resp := s.Hooks.OnRequest(domain, req, capture.Capture); resp != nil {
+			return s.writeLocalTLS(client, req, domain, capture, resp, "plugin")
+		}
 	}
+	if s.Cache != nil {
+		var hit *http.Response
+		capture.cache, hit = s.Cache.BeginCache(domain, req)
+		if hit != nil {
+			return s.writeLocalTLS(client, req, domain, capture, hit, "cache")
+		}
+	}
+	return false, false
+}
+
+func (s *Server) writeLocalTLS(client io.Writer, req *http.Request, domain string, capture *requestTrace, resp *http.Response, source string) (bool, bool) {
+	started := time.Now()
 	defer resp.Body.Close()
-	defer s.local(capture, domain, "plugin", resp.StatusCode, started, nil)
+	if source == "cache" && s.Hooks != nil {
+		s.Hooks.OnResponse(domain, req, resp, capture.Capture)
+	}
+	defer s.local(capture, domain, source, resp.StatusCode, started, nil)
 	// Недочитанное тело запроса легло бы в начало следующего; большое
 	// дочитывать незачем — проще закрыть соединение.
 	drained := true
@@ -214,7 +248,7 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 	// запросами — и первый POST после паузы получал бы 502.
 	rewind, err := bufferBody(req, s.replayBodyLimit())
 	if err != nil {
-		return s.fail(sample, started, client, err, up)
+		return s.fail(sample, started, client, err, up, req, capture)
 	}
 	retriable := rewind != nil
 
@@ -259,14 +293,14 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 		// Иначе — только если его можно выполнить ещё раз (см. retry.go) и
 		// тело есть в буфере.
 		if up.conn != nil && (!retriable || !replaySafe(req, err, received)) {
-			return s.fail(sample, started, client, err, up)
+			return s.fail(sample, started, client, err, up, req, capture)
 		}
 		next, nextErr := s.nextRoute(domain, up.route, &avoid)
 		if nextErr != nil {
 			// Прокси кончились: nextRoute вернул прежний маршрут, уже
 			// освобождённый, — держать его в туннеле больше незачем.
 			up.route = next
-			return s.fail(sample, started, client, err, up)
+			return s.fail(sample, started, client, err, up, req, capture)
 		}
 		// Неудача этого прокси — отдельный замер: из них складывается
 		// доля ошибок и бан, иначе смена прокси прятала бы отказ.
@@ -301,6 +335,17 @@ func (s *Server) roundTrip(up *mitmUpstream, client net.Conn, clientReader *bufi
 
 	// Заслон распознаётся по тому, что прислала цель, а не по тому, во
 	// что его превратил плагин.
+	if resp.StatusCode >= 500 {
+		if stale := capture.cache.Fallback(resp.Status); stale != nil {
+			up.close()
+			s.writeLocalTLS(client, req, domain, capture, stale, "cache")
+			sample.Bytes = stale.ContentLength
+			sample.Duration = time.Since(started)
+			req.Close = true
+			return sample
+		}
+	}
+	capture.cache.Record(resp)
 	status, header := resp.StatusCode, resp.Header
 	if s.Hooks != nil {
 		header = resp.Header.Clone()
@@ -371,10 +416,14 @@ func (s *Server) pipeUpgraded(client net.Conn, clientReader *bufio.Reader, targe
 }
 
 // fail оформляет неудачу: сообщает клиенту и закрывает соединение к цели.
-func (s *Server) fail(sample Sample, started time.Time, client io.Writer, err error, up *mitmUpstream) Sample {
+func (s *Server) fail(sample Sample, started time.Time, client io.Writer, err error, up *mitmUpstream, req *http.Request, capture *requestTrace) Sample {
 	sample.Err = err
 	sample.Duration = time.Since(started)
-	writeGatewayError(client, err)
+	if stale := capture.cache.Fallback("upstream"); stale != nil {
+		s.writeLocalTLS(client, req, sample.Domain, capture, stale, "cache")
+	} else {
+		writeGatewayError(client, err)
+	}
 	up.close()
 	return sample
 }

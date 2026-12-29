@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"fairway/internal/challenge"
+	"fairway/internal/httpcache"
 	"fairway/internal/i18n"
 	"fairway/internal/traffic"
 )
@@ -74,8 +75,9 @@ type hookResponse struct {
 // response — ответить клиенту самому, запрос дальше не идёт. На response:
 // response — правка ответа. Не заданное не меняется.
 type hookReply struct {
-	Request  *requestEdit  `json:"request"`
-	Response *responseEdit `json:"response"`
+	Cache    *httpcache.Plan `json:"cache"`
+	Request  *requestEdit    `json:"request"`
+	Response *responseEdit   `json:"response"`
 }
 
 // requestEdit — правка запроса. Менять можно метод, путь и query URL,

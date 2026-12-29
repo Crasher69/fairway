@@ -60,6 +60,7 @@ func main() {
 		mcpAddr        = flag.String("mcp", "", "initial MCP address, e.g. 127.0.0.1:7772 (no authentication); off locks MCP off")
 		configPath     = flag.String("config", "config.json", "config file; created if missing")
 		dataDir        = flag.String("data", "./data", "directory for the CA and rating snapshots")
+		responseCache  = flag.String("http-cache", "", "HTTP response cache root; empty — <data>/http-cache")
 		pluginsDir     = flag.String("plugins", "", "plugins directory; empty — <data>/plugins")
 		dialTimeout    = flag.Duration("dial-timeout", 15*time.Second, "connect timeout when the config sets none (defaults.connect_timeout and a domain's connect_timeout take precedence)")
 		tunnelIdle     = flag.Duration("tunnel-idle", forward.DefaultIdleTimeout, "close a tunnel with no traffic in either direction, or a decrypted (MITM) connection with no new request, after this long; 0 disables")
@@ -203,6 +204,12 @@ func main() {
 		SelfClient: plugin.SelfClient(*proxyAddr,
 			func() config.ProxyAuth { return readConfig().ProxyAuth }, ca.CertPEM()),
 	}, logger)
+	if *responseCache == "" {
+		*responseCache = filepath.Join(*dataDir, "http-cache")
+	}
+	plugins.CacheDir = *responseCache
+	srv.Cache = plugins
+	srv.Decrypt = func(domain string) bool { rule, ok := pool.Rule(domain); return ok && rule.MITM }
 	srv.Hooks = plugins
 	// Скомпилированные модули кешируются на диске: иначе каждый запуск
 	// fairway платил бы секундами компиляции за каждый плагин.

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fairway/internal/httpcache"
 	"fairway/internal/i18n"
 	"fairway/internal/traffic"
 )
@@ -24,6 +25,11 @@ import (
 // HTTPS либо туннелируется как есть, либо расшифровывается — это решает
 // правило домена (mitm) и наличие Issuer.
 type Server struct {
+	Cache interface {
+		HasCache(string) bool
+		BeginCache(string, *http.Request) (*httpcache.Exchange, *http.Response)
+	}
+	Decrypt func(string) bool
 	// Pick выбирает маршрут для домена. Обязателен. Ошибка означает
 	// «нет живого прокси» — клиент получит 503. avoid — ключи маршрутов
 	// (ID, а без него имя), через которые этот запрос уже не прошёл; брать
@@ -125,6 +131,12 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	domain := domainOf(target)
 	started := time.Now()
 
+	// With a cache, establish client TLS first. Only a miss needs an upstream lease.
+	if s.Issuer != nil && s.Decrypt != nil && s.Cache != nil && s.Cache.HasCache(domain) && s.Decrypt(domain) {
+		route := s.mitmTunnel(w, nil, target)
+		route.release()
+		return
+	}
 	route, err := s.Pick(domain, nil)
 	if err != nil {
 		t := s.trace(r, domain, "")
@@ -375,8 +387,41 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	serveCache := func(resp *http.Response) bool {
+		if resp == nil {
+			return false
+		}
+		defer resp.Body.Close()
+		if s.Hooks != nil {
+			s.Hooks.OnResponse(domain, r, resp, capture.Capture)
+		}
+		capture.Response(resp)
+		if sample.Upstream == "" {
+			sample.Upstream = "cache"
+		}
+		sample.Bytes = resp.ContentLength
+		for k, vv := range resp.Header {
+			w.Header()[k] = vv
+		}
+		removeHopByHop(w.Header())
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+		s.local(capture, domain, "cache", resp.StatusCode, started, nil)
+		return true
+	}
+	if s.Cache != nil {
+		var hit *http.Response
+		capture.cache, hit = s.Cache.BeginCache(domain, r)
+		defer func() { capture.finishCache(sample.Err) }()
+		if serveCache(hit) {
+			return
+		}
+	}
 	route, err := s.Pick(domain, nil)
 	if err != nil {
+		if serveCache(capture.cache.Fallback("router")) {
+			return
+		}
 		sample.Err = err
 		sample.Upstream = "router"
 		s.local(capture, domain, "router", 503, started, err)
@@ -415,12 +460,18 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.observe(sample)
 		if r.Body != http.NoBody || (sent && !idempotent(r)) {
+			if serveCache(capture.cache.Fallback("upstream")) {
+				return
+			}
 			http.Error(w, i18n.T("upstream unavailable: ")+err.Error(), gatewayStatus(err))
 			return
 		}
 		var next *Route
 		next, err = s.nextRoute(domain, route, &avoid)
 		if err != nil {
+			if serveCache(capture.cache.Fallback("upstream")) {
+				return
+			}
 			http.Error(w, i18n.T("upstream unavailable: ")+sample.Err.Error(), gatewayStatus(sample.Err))
 			return
 		}
@@ -428,6 +479,12 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	sample.Status = resp.StatusCode
+	if sample.Status >= 500 && serveCache(capture.cache.Fallback(resp.Status)) {
+		sample.Duration = time.Since(started)
+		s.observe(sample)
+		return
+	}
+	capture.cache.Record(resp)
 	if s.Hooks != nil {
 		s.Hooks.OnResponse(domain, r, resp, capture.Capture)
 	}

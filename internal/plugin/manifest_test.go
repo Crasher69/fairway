@@ -20,6 +20,9 @@ func TestManifestValidate(t *testing.T) {
 		{Manifest{Name: "ok", Version: "1", Kind: "other"}, false},
 		{Manifest{Name: "ok", Version: "1", Kind: KindHook, Permissions: []Permission{Requests},
 			Hooks: &Hooks{Domains: []string{"*", "*.a.com", "b.com"}, Request: true}}, true},
+		{Manifest{Name: "ok", Version: "1", Kind: KindHook, Permissions: []Permission{Requests, CacheAccess}, Hooks: &Hooks{Domains: []string{"*"}, Cache: true}}, true},
+		{Manifest{Name: "ok", Version: "1", Kind: KindHook, Permissions: []Permission{Requests}, Hooks: &Hooks{Domains: []string{"*"}, Cache: true}}, false},
+		{Manifest{Name: "ok", Version: "1", Kind: KindBase, Permissions: []Permission{CacheAccess}}, false},
 		// Без права requests, без доменов, без request/response, с плохой маской.
 		{Manifest{Name: "ok", Version: "1", Kind: KindHook,
 			Hooks: &Hooks{Domains: []string{"*"}, Request: true}}, false},

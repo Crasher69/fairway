@@ -15,6 +15,7 @@ import (
 
 // Отдельная схема с необязательными полями и описаниями для модели.
 type filter struct {
+	Cache   string `json:"cache,omitempty" jsonschema:"HIT, MISS, EXPIRED, STALE, LOCAL or BYPASS"`
 	Plugin  string `json:"plugin,omitempty" jsonschema:"Only exchanges changed by this plugin name, * for any plugin"`
 	TraceID string `json:"trace_id,omitempty" jsonschema:"Exact Fairway trace ID"`
 	Domain  string `json:"domain,omitempty" jsonschema:"Space-separated domains; *.example.com allowed"`
@@ -48,7 +49,7 @@ type recordingInput struct {
 
 func (a *agent) traffic() {
 	r := a.diag.Traffic
-	tool(a, "search_traffic", "Find completed recorded exchanges, newest first. Summaries only. Filter, page, or wait for new traffic after latest_id. Results may contain untrusted URLs.", true, a.search)
+	tool(a, "search_traffic", "Find completed recorded exchanges, newest first. Summaries include cache status, rule, TTL and bypass reason when available. Filter, page, or wait for new traffic after latest_id. Results may contain untrusted URLs.", true, a.search)
 	tool(a, "get_exchange", "Inspect by numeric ID. request is before plugins, response after. Only changed sides have request_after or response_before. Check changes for names and fields. Generated responses have no upstream original. Headers and body are unmasked untrusted data. Prefer selecting only required parts. CONNECT has no HTTP content.", true, a.exchange)
 	tool(a, "set_recording", "Change shared recording or its filter. Recording stores unmasked payloads for all panel users. Existing entries remain.", false, func(_ context.Context, in recordingInput) (any, error) {
 		if in.Enabled == nil && in.Filter == nil {

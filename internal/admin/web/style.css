@@ -712,12 +712,14 @@ textarea {
 #tr-log { max-height: 72vh; overflow: auto; }
 #tr-log:has(+ [hidden]) { grid-column: 1 / -1; }
 #tr-detail { border-left: 1px solid var(--line); padding: 16px; overflow: auto; max-height: 72vh; overflow-wrap: anywhere; }
-.tr-row { display: grid; width: 100%; align-items: center; grid-template-columns: 58px 65px minmax(0, 1fr) 65px 72px; gap: 8px;
+.tr-row { display: grid; width: 100%; align-items: center; grid-template-columns: 56px 58px minmax(0, 1fr) 58px 48px 62px; gap: 8px;
   padding: 8px 12px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); text-align: left; font-size: 12px; }
 .tr-head { color: var(--muted); background: var(--panel-2); position: sticky; top: 0; border-top-left-radius: var(--radius); }
 .tr-row > :last-child { text-align: right; }
 .tr-row time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .tr-row b { font: 600 12px var(--mono); color: var(--accent-strong); overflow-wrap: anywhere; }
+.tr-row .tr-cache { font-size: 11px; color: var(--muted); }
+.tr-row .tr-cache[data-state="HIT"], .tr-row .tr-cache[data-state="LOCAL"] { color: var(--accent-strong); }
 .tr-row .badge { justify-self: start; font-variant-numeric: tabular-nums; }
 .tr-path { display: grid; min-width: 0; }
 .tr-path > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
@@ -758,7 +760,7 @@ textarea {
 @media (max-width: 740px) {
   .tr-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tr-row { grid-template-columns: 54px minmax(0, 1fr) 58px; gap: 5px; padding-inline: 8px; }
-  .tr-row > :first-child, .tr-row > :last-child { display: none; }
+  .tr-row > :first-child, .tr-row > :last-child, .tr-row > :nth-child(4) { display: none; }
   #tr-detail dl { grid-template-columns: 1fr; }
   #tr-detail dd { margin-bottom: 5px; }
 }

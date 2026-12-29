@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/tetratelabs/wazero"
 
 	"fairway/internal/config"
+	"fairway/internal/httpcache"
 	"fairway/internal/i18n"
 )
 
@@ -66,9 +68,12 @@ type Status struct {
 // Manager находит плагины в каталоге и держит запущенными те, что включены
 // в конфиге.
 type Manager struct {
-	Dir    string
-	Host   Host
-	Logger *log.Logger
+	CacheDir string
+	storeMu  sync.Mutex
+	stores   map[string]*httpcache.Store
+	Dir      string
+	Host     Host
+	Logger   *log.Logger
 	// Cache — кеш скомпилированных модулей. Компиляция plugin.wasm занимает
 	// секунды; с кешем на диске перезапуск плагина и самого fairway
 	// обходится без неё. NewManager ставит кеш в памяти.
@@ -134,6 +139,20 @@ func (m *Manager) Call(ctx context.Context, name, method string, params json.Raw
 	m.mu.Unlock()
 	if !ok {
 		return nil, ErrNotRunning
+	}
+	if op, ok := strings.CutPrefix(method, "$cache."); ok {
+		if r.hooks == nil || !r.hooks.hooks.Cache || !r.inst.granted[CacheAccess] {
+			return nil, errPermission
+		}
+		store, err := m.store(name)
+		if err != nil {
+			return nil, err
+		}
+		data, err := store.Command(op, params)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(data)
 	}
 	call := &uiCall{method: method, params: params, reply: make(chan uiReply, 1)}
 	select {

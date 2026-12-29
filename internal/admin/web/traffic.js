@@ -10,11 +10,13 @@ const traffic = (() => {
     scope: 'Search everywhere',
     method: 'All methods',
     status: 'All statuses',
+    cache: 'Cache status',
     proxy: 'All proxies',
     type: 'Content type',
     plugin: 'Changed by plugin (* for any)',
   };
   const options = {
+    cache: Object.fromEntries(['HIT','MISS','EXPIRED','STALE','BYPASS','LOCAL'].map(v => [v,v])),
     scope: { trace_id: 'Trace ID', url: 'URL', headers: 'Headers', request: 'Request body', response: 'Response body' },
     method: Object.fromEntries(
       ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT'].map((m) => [m, m])
@@ -132,6 +134,7 @@ const traffic = (() => {
                 type: 'Content type',
                 plugin: 'Changed by plugin (* for any)',
                 status: 'Status',
+                cache: 'Cache status',
               }[k]
             ) +
             ' · ' +
@@ -243,7 +246,7 @@ const traffic = (() => {
     }
     rows.innerHTML =
       '<div class="tr-row tr-head">' +
-      ['Time', 'Method', 'Domain and path', 'Status', 'Total']
+      ['Time', 'Method', 'Domain and path', 'Cache', 'Status', 'Total']
         .map((label) => '<span>' + t(label) + '</span>')
         .join('') +
       '</div>';
@@ -264,6 +267,7 @@ const traffic = (() => {
         '</strong><small>' +
         marked(path || '/') +
         '</small></span>' +
+        '<b class="tr-cache" data-state="' + esc(row.cache?.state || '') + '">' + esc(row.cache?.state || '—') + '</b>' +
         badge(row) +
         '<span class="num">' +
         ms(row.total_ms) +
@@ -470,6 +474,14 @@ const traffic = (() => {
       ' · ' +
       bytes(r.bytes) +
       '</p>';
+    if (r.cache) {
+      const c = r.cache;
+      const fields = [c.state, c.rule, c.reason, c.file, c.stored && new Date(c.stored * 1000).toLocaleString(), c.stored && ('TTL ' + (c.ttl || '∞'))];
+      html += '<p class="tr-url">HTTP Cache · ' + fields.filter(Boolean).map(esc).join(' · ') + '</p>';
+    }
+    if (!tunnel && plugins.list.some(p => p.name === 'http-cache' && p.hooks?.cache && p.state === 'running')) {
+      html += '<button data-cache>' + t('Create cache rule') + '</button>';
+    }
     if (r.trace_id) html += '<p class="hint">' + t('Trace ID') + ' <code>' + esc(r.trace_id) + '</code></p>';
     if (r.error) html += '<p class="tr-warn">' + esc(r.error) + '</p>';
     html +=
@@ -541,6 +553,8 @@ const traffic = (() => {
       }
     }
     box.innerHTML = html;
+    const cacheButton = box.querySelector('[data-cache]');
+    if (cacheButton) cacheButton.onclick = () => createCacheRule(r);
     box.querySelectorAll('[data-side]').forEach(
       (b) =>
         (b.onclick = () => {

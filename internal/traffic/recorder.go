@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"fairway/internal/httpcache"
 )
 
 const (
@@ -44,22 +46,23 @@ func (r *Recorder) Status() Status {
 }
 
 type Summary struct {
-	Modified  bool      `json:"modified,omitempty"`
-	TraceID   string    `json:"trace_id,omitempty"`
-	ID        uint64    `json:"id"`
-	At        time.Time `json:"at"`
-	Domain    string    `json:"domain"`
-	Method    string    `json:"method"`
-	URL       string    `json:"url"`
-	Mode      string    `json:"mode"`
-	Proxy     string    `json:"proxy"`
-	Status    int       `json:"status"`
-	Type      string    `json:"type"`
-	Bytes     int64     `json:"bytes"`
-	ConnectMS float64   `json:"connect_ms"`
-	TTFBMS    float64   `json:"ttfb_ms"`
-	TotalMS   float64   `json:"total_ms"`
-	Error     string    `json:"error,omitempty"`
+	Cache     *httpcache.Info `json:"cache,omitempty"`
+	Modified  bool            `json:"modified,omitempty"`
+	TraceID   string          `json:"trace_id,omitempty"`
+	ID        uint64          `json:"id"`
+	At        time.Time       `json:"at"`
+	Domain    string          `json:"domain"`
+	Method    string          `json:"method"`
+	URL       string          `json:"url"`
+	Mode      string          `json:"mode"`
+	Proxy     string          `json:"proxy"`
+	Status    int             `json:"status"`
+	Type      string          `json:"type"`
+	Bytes     int64           `json:"bytes"`
+	ConnectMS float64         `json:"connect_ms"`
+	TTFBMS    float64         `json:"ttfb_ms"`
+	TotalMS   float64         `json:"total_ms"`
+	Error     string          `json:"error,omitempty"`
 }
 
 type Message struct {
@@ -429,6 +432,9 @@ func (c *Capture) Finish(proxy string, connect, ttfb time.Duration, n int64, err
 		e.Error = err.Error()
 	}
 	e.size = 512 + len(e.TraceID) + len(e.Domain) + len(e.Method) + len(e.URL) + len(e.Type) + len(proxy) + len(e.Error)
+	if e.Cache != nil {
+		e.size += 128 + len(e.Cache.Rule) + len(e.Cache.File) + len(e.Cache.Reason)
+	}
 	e.size += e.Request.finish(c.request) + e.Response.finish(c.response)
 	if v := e.RequestAfter; v != nil {
 		e.size += v.finishVersion(c.after, c.request, &e.Request) + len(v.Method) + len(v.URL) + 128
@@ -466,6 +472,12 @@ func (c *Capture) Finish(proxy string, connect, ttfb time.Duration, n int64, err
 	// Не удерживаем tap, соединение и запрос через указатель внутрь Capture.
 	saved := *e
 	r.entries = append(r.entries, &saved)
+}
+
+func (c *Capture) SetCache(info httpcache.Info) {
+	if c != nil {
+		c.entry.Cache = &info
+	}
 }
 
 func (c *Capture) SetTraceID(id string) {

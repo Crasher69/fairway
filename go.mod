@@ -3,8 +3,10 @@ module fairway
 go 1.27.1
 
 require (
+	github.com/andybalholm/brotli v1.1.1
 	github.com/bogdanfinn/fhttp v0.7.3
 	github.com/bogdanfinn/utls v1.8.2-barnius
+	github.com/klauspost/compress v1.20.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/mod v0.41.0
@@ -12,9 +14,7 @@ require (
 )
 
 require (
-	github.com/andybalholm/brotli v1.1.1 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/klauspost/compress v1.20.1 // indirect
 	github.com/molecule-man/go-brrr v1.2.0 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect

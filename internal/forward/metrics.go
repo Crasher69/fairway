@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"fairway/internal/httpcache"
 	"fairway/internal/traffic"
 )
 
@@ -74,6 +75,7 @@ func (s Sample) Throughput() float64 {
 // Один внутренний идентификатор на запрос, в том числе внутри TLS keep-alive.
 // Он не зависит от заголовков клиента и не отправляется по сети.
 type requestTrace struct {
+	cache *httpcache.Exchange
 	*traffic.Capture
 	id      string
 	attempt int
@@ -83,6 +85,13 @@ func (s *Server) trace(req *http.Request, domain, target string) *requestTrace {
 	t := &requestTrace{id: rand.Text(), Capture: s.Traffic.Begin(req, domain, target)}
 	t.Capture.SetTraceID(t.id)
 	return t
+}
+
+func (t *requestTrace) finishCache(err error) {
+	if t.cache != nil {
+		t.cache.Finish(err)
+		t.SetCache(t.cache.Info)
+	}
 }
 
 func (t *requestTrace) sample(r *Route, domain string) Sample {

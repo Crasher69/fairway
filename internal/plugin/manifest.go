@@ -35,12 +35,13 @@ const (
 	HTTPFetch Permission = "http.fetch"
 	// Requests — видеть и менять запросы к доменам из hooks.domains.
 	// Обязательно для плагина вида hook.
-	Requests Permission = "requests"
+	Requests    Permission = "requests"
+	CacheAccess Permission = "cache"
 )
 
 var knownPermissions = map[Permission]bool{
 	ConfigRead: true, ConfigWrite: true, Events: true, Schedule: true, HTTPFetch: true,
-	Requests: true,
+	Requests: true, CacheAccess: true,
 }
 
 // Kind — вид плагина.
@@ -65,7 +66,8 @@ type Hooks struct {
 	Response bool `json:"response,omitempty"`
 	// Body — отдавать плагину тело запроса и ответа (до MaxHookBody).
 	// Без него тело идёт потоком и плагину не видно.
-	Body bool `json:"body,omitempty"`
+	Body  bool `json:"body,omitempty"`
+	Cache bool `json:"cache,omitempty"`
 }
 
 // Matches сообщает, подходит ли домен под маски.
@@ -149,8 +151,10 @@ func (m *Manifest) validate() error {
 		if m.Hooks != nil {
 			return i18n.Errorf("manifest: hooks are only for kind %q", KindHook)
 		}
-		if m.Has(Requests) {
-			return i18n.Errorf("manifest: the %q permission is only for kind %q", Requests, KindHook)
+		for _, p := range []Permission{Requests, CacheAccess} {
+			if m.Has(p) {
+				return i18n.Errorf("manifest: the %q permission is only for kind %q", p, KindHook)
+			}
 		}
 	case KindHook:
 		if err := m.validateHooks(); err != nil {
@@ -178,7 +182,10 @@ func (m *Manifest) validate() error {
 
 func (m *Manifest) validateHooks() error {
 	h := m.Hooks
-	if h == nil || (!h.Request && !h.Response) {
+	if h != nil && h.Cache != m.Has(CacheAccess) {
+		return i18n.Errorf("manifest: hooks.cache requires cache permission")
+	}
+	if h == nil || (!h.Request && !h.Response && !h.Cache) {
 		return i18n.Errorf("manifest: a hook plugin needs hooks.request or hooks.response")
 	}
 	if !m.Has(Requests) {

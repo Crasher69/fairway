@@ -11,6 +11,7 @@ import (
 
 // Один язык фильтров для записи и просмотра, сами фильтры независимы.
 type Filter struct {
+	Cache   string `json:"cache,omitempty"`
 	Plugin  string `json:"plugin,omitempty"`
 	TraceID string `json:"trace_id,omitempty"`
 	Domain  string `json:"domain"`
@@ -24,7 +25,7 @@ type Filter struct {
 }
 
 func (f Filter) Validate() error {
-	for _, v := range []string{f.Plugin, f.TraceID, f.Domain, f.Method, f.Status, f.Proxy, f.Type, f.Scope, f.Include, f.Exclude} {
+	for _, v := range []string{f.Cache, f.Plugin, f.TraceID, f.Domain, f.Method, f.Status, f.Proxy, f.Type, f.Scope, f.Include, f.Exclude} {
 		if len(v) > 1024 {
 			return fmt.Errorf("filter too long")
 		}
@@ -79,6 +80,9 @@ func headers(h http.Header) string {
 }
 
 func (f Filter) match(e *Entry) bool {
+	if f.Cache != "" && (e.Cache == nil || !strings.EqualFold(e.Cache.State, f.Cache)) {
+		return false
+	}
 	if f.TraceID != "" && f.TraceID != e.TraceID {
 		return false
 	}
