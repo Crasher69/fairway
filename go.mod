@@ -7,6 +7,7 @@ require (
 	github.com/bogdanfinn/utls v1.8.2-barnius
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/tetratelabs/wazero v1.12.0
+	golang.org/x/mod v0.41.0
 	golang.org/x/net v0.59.0
 )
 

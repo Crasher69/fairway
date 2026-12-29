@@ -55,6 +55,11 @@ func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 // настройки. Не переданное поле не меняется. Плагин подхватит правку сам:
 // менеджер сверяется с каждой применённой версией конфига.
 func (s *Server) savePlugin(w http.ResponseWriter, r *http.Request) {
+	if !s.pluginEdits.TryLock() {
+		http.Error(w, "another plugin operation is in progress", 409)
+		return
+	}
+	defer s.pluginEdits.Unlock()
 	name := r.PathValue("name")
 	var body struct {
 		Enabled  *bool            `json:"enabled"`

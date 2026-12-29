@@ -730,7 +730,7 @@ textarea {
 .tr-added { background: var(--ok-soft); color: var(--ok); }
 .tr-path strong { font-size: 13px; }
 .tr-path small { color: var(--muted); font: 12px/1.5 var(--mono); }
-#view-traffic [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
+#view-traffic [aria-pressed=true], #pk-tabs [aria-pressed=true] { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
 #tr-rows [aria-pressed=true] { box-shadow: inset 3px 0 var(--accent); border-color: var(--line); }
 #tr-empty { padding: 40px 12px; text-align: center; }
 #tr-pager { padding: 12px; justify-content: center; }
@@ -868,7 +868,29 @@ textarea {
 #cfg-plugins td { white-space: normal; vertical-align: middle; }
 #cfg-plugins td:first-child { width: 40%; min-width: 210px; overflow-wrap: anywhere; }
 #cfg-plugins td:nth-child(4) { width: 25%; min-width: 155px; }
-#cfg-plugins td:last-child { white-space: nowrap; }
+#cfg-plugins td:last-child { white-space: normal; min-width: 220px; }
+#cfg-plugins td.actions button { margin: 3px; }
+#cfg-plugins td:nth-child(2) { white-space: nowrap; }
+#cfg-plugins td:nth-child(2) a { display: block; white-space: normal; overflow-wrap: anywhere; max-width: 24ch; }
+#cfg-plugins td:nth-child(2) button { display: block; margin-top: 5px; }
+#pk-url { flex: 1 1 440px; }
+#pk-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(345px,100%),1fr)); gap: 16px; }
+#pk-grid .card { display: flex; flex-direction: column; gap: 10px; margin: 0; overflow-wrap: anywhere; }
+#pk-grid .hint { margin: 0; flex: 1; }
+#pk-grid strong { font-size: 16px; }
+#pk-review { width: min(530px,95vw); max-height: 90vh; padding: 22px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+#pk-review::backdrop { background: rgba(15,26,21,.48); }
+#pk-review h2 { font-size: 17px; text-transform: none; letter-spacing: normal; color: var(--text); }
+#pk-content { margin: 14px 0 20px; }
+#pk-content label { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+#pk-content input { width: auto; }
+#pk-content ul { padding-left: 20px; font-size: 13px; }
+#pk-content .mono { font-size: 12px; }
+#pk-error { white-space: pre-wrap; overflow-wrap: anywhere; }
+#pk-catalog .card-head { flex-wrap: wrap; overflow-wrap: anywhere; }
+#pk-status { font-variant-numeric: tabular-nums; }
+#pk-tabs button { white-space: normal; }
+#pk-tabs { margin-top: 16px; }
 @media (max-width: 760px) {
   #cfg-plugins thead { display: none; }
   #cfg-plugins, #cfg-plugins tbody { display: block; }

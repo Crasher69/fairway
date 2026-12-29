@@ -213,16 +213,8 @@ func (in *instance) start(ctx context.Context, dir string) error {
 	if err != nil {
 		return i18n.Errorf("compiling %s: %w", ModuleFile, err)
 	}
-	for _, name := range []string{exportAlloc, exportHandle} {
-		if _, ok := compiled.ExportedFunctions()[name]; !ok {
-			return i18n.Errorf("%s does not export %s", ModuleFile, name)
-		}
-	}
-	// Сообщения передаются через линейную память модуля. Без неё Memory()
-	// вернул бы nil, и первая же запись уронила бы весь fairway — не
-	// только плагин, а при включённом плагине и каждый следующий запуск.
-	if len(compiled.ExportedMemories()) == 0 {
-		return i18n.Errorf("%s does not export memory", ModuleFile)
+	if err := checkExports(compiled); err != nil {
+		return err
 	}
 	// Плагин остановлен — спящий вызов просыпается.
 	context.AfterFunc(ctx, in.abort)
@@ -475,4 +467,19 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 		}
 		w.log(line[:len(line)-1])
 	}
+}
+
+func checkExports(compiled wazero.CompiledModule) error {
+	for _, name := range []string{exportAlloc, exportHandle} {
+		if _, ok := compiled.ExportedFunctions()[name]; !ok {
+			return i18n.Errorf("%s does not export %s", ModuleFile, name)
+		}
+	}
+	// Сообщения передаются через линейную память модуля. Без неё Memory()
+	// вернул бы nil, и первая же запись уронила бы весь fairway — не
+	// только плагин, а при включённом плагине и каждый следующий запуск.
+	if len(compiled.ExportedMemories()) == 0 {
+		return i18n.Errorf("%s does not export memory", ModuleFile)
+	}
+	return nil
 }

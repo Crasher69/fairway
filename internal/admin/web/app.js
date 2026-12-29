@@ -1048,6 +1048,7 @@ function pluginAction(p) {
 // --- страница «Плагины» ---
 
 function renderPluginsTable() {
+  packages.render();
   const body = $('cfg-plugins').querySelector('tbody');
   body.textContent = '';
   $('plugins-dir').textContent = plugins.dir ? t('folder: {dir}', { dir: plugins.dir }) : '';
@@ -1104,7 +1105,9 @@ function renderPluginsTable() {
     const action = pluginAction(p);
     if (action) buttons.unshift(button(...action));
 
-    tr.append(name, textCell(p.version), state, perms, actionCell(...buttons));
+    const version = textCell(p.version);
+    packages.controls(p, version, buttons);
+    tr.append(name, version, state, perms, actionCell(...buttons));
     body.append(tr);
   }
 }
@@ -1517,7 +1520,9 @@ function showView(hash) {
   currentView = name;
   if (name === 'traffic') traffic.open(arg);
   else if (name === 'plugin') openPluginPage(decodeURIComponent(arg));
-  else if (name === 'plugins') refreshPlugins().catch(showConfigError);
+  else if (name === 'plugins') {
+    refreshPlugins().then(() => packages.load()).catch(showConfigError);
+  }
   else if (name === 'cert') refreshCert().catch(showConfigError);
   else if (name === 'access') refreshAccess().catch(showConfigError);
   else if (name !== 'monitor') refreshSettings().catch(showConfigError);

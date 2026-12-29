@@ -20,6 +20,7 @@ var staticFiles = map[string]bool{
 	"/index.html":  true,
 	"/app.js":      true,
 	"/traffic.js":  true,
+	"/packages.js": true,
 	"/i18n.js":     true,
 	"/style.css":   true,
 	"/icon.svg":    true,

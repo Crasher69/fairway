@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"fairway/internal/config"
@@ -47,8 +48,9 @@ type Server struct {
 	ProxyAddr string
 	MCP       MCPControl
 
-	sessions sessions // входы по паролю
-	logins   throttle // защита от подбора пароля
+	pluginEdits sync.Mutex
+	sessions    sessions // входы по паролю
+	logins      throttle // защита от подбора пароля
 }
 
 // Handler собирает маршруты админки.
@@ -85,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ca", s.caInfo)
 	mux.HandleFunc("POST /api/ca/install", s.caInstall)
 	mux.HandleFunc("POST /api/ca/uninstall", s.caUninstall)
+	s.packageRoutes(mux)
 	mux.HandleFunc("GET /api/plugins", s.plugins)
 	mux.HandleFunc("PUT /api/plugins/{name}", s.savePlugin)
 	mux.HandleFunc("POST /api/plugins/{name}/call", s.pluginCall)

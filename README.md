@@ -493,8 +493,14 @@ Plugins are WebAssembly modules that fairway runs in a sandbox on any OS:
 syncing proxies with a provider's API, reacting to bans, editing lists.
 Hook plugins also see and change requests going through the proxy: headers,
 path, bodies, or answer on their own (plain HTTP and MITM domains). Each
-plugin gets only the permissions its manifest asks for and you grant. How to
-install and write one: [docs/PLUGINS.md](docs/PLUGINS.md) (in Russian for now).
+plugin gets only the permissions its manifest asks for and you grant.
+
+Open **Plugins → Manage plugins → Catalog** to install a stable release from
+[fairway-plugins](https://github.com/Crasher69/fairway-plugins). Use **Install
+from URL** for a direct ZIP asset link from a public GitHub release. Review
+the publisher and requested permissions. **Installed** lets you update,
+restore the previous version or uninstall. See the [plugin guide](docs/PLUGINS.md)
+(in Russian).
 
 ## MITM: see the requests
 

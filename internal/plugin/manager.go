@@ -41,6 +41,8 @@ const (
 
 // Status — плагин глазами панели.
 type Status struct {
+	Source         *Source         `json:"source,omitempty"`
+	Previous       string          `json:"previous,omitempty"`
 	Name           string          `json:"name"`
 	Version        string          `json:"version,omitempty"`
 	Title          string          `json:"title,omitempty"`
@@ -72,7 +74,8 @@ type Manager struct {
 	// обходится без неё. NewManager ставит кеш в памяти.
 	Cache wazero.CompilationCache
 
-	apply chan *config.Config
+	apply    chan *config.Config
+	packages chan packageJob
 
 	mu       sync.Mutex
 	known    map[string]*Status  // последний обход каталога и конфига
@@ -107,6 +110,7 @@ func NewManager(dir string, host Host, logger *log.Logger) *Manager {
 		Logger:   logger,
 		Cache:    wazero.NewCompilationCache(),
 		apply:    make(chan *config.Config, 1),
+		packages: make(chan packageJob),
 		known:    map[string]*Status{},
 		running:  map[string]*running{},
 		journals: map[string]*journal{},
@@ -204,6 +208,8 @@ func (m *Manager) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case job := <-m.packages:
+			job.done <- m.changePackage(ctx, job)
 		case cfg := <-m.apply:
 			m.reconcile(ctx, cfg)
 		}
@@ -251,7 +257,7 @@ func (m *Manager) scan() map[string]discovered {
 		return found
 	}
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || e.Name() == workDir {
 			continue
 		}
 		dir := filepath.Join(m.Dir, e.Name())
@@ -289,6 +295,10 @@ func (m *Manager) reconcile(ctx context.Context, cfg *config.Config) {
 			continue
 		}
 		mf := d.manifest
+		st.Source = sourceOf(filepath.Join(m.Dir, name))
+		if prev, err := LoadManifest(m.backupPath(name)); err == nil {
+			st.Previous = prev.Version
+		}
 		st.Version, st.Title, st.Description, st.I18n = mf.Version, mf.Title, mf.Description, mf.I18n
 		st.Permissions, st.HTTPHosts, st.SettingsSchema = mf.Permissions, mf.HTTPHosts, mf.SettingsSchema
 		st.Kind, st.Hooks = mf.Kind, mf.Hooks

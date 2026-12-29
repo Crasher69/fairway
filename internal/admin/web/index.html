@@ -642,11 +642,35 @@
     <div class="page-head">
       <h1 data-t>Plugins</h1>
       <span class="spacer"></span>
+      <button id="pk-refresh" data-t>Check for updates</button>
       <button class="ghost" id="plugins-rescan" data-t>Rescan folder</button>
     </div>
-    <p class="page-lead" data-t>Plugins extend Fairway without rebuilding it: sync proxies with a provider, react to bans, edit lists. Each one runs in a sandbox and gets only the permissions you grant it.</p>
-
-    <div class="card">
+    <div id="pk-tabs" class="tr-controls tr-tabs">
+      <button data-panel-name="installed" aria-pressed="true" data-t>Installed</button>
+      <button data-panel-name="catalog" aria-pressed="false" data-t>Catalog</button>
+      <button data-panel-name="link" aria-pressed="false" data-t>Install from URL</button>
+      <span class="spacer"></span><span class="hint" id="pk-status" role="status"></span>
+    </div>
+    <p class="tr-warn" id="pk-error" role="alert" hidden></p>
+    <section id="pk-catalog" hidden>
+      <div class="card-head"><h2>GitHub · Crasher69/fairway-plugins</h2><span class="hint" data-t>Latest stable releases</span></div>
+      <div id="pk-grid"></div>
+    </section>
+    <section class="card" id="pk-link" hidden>
+      <h2 data-t>Install from URL</h2>
+      <form id="pk-form" class="tr-controls">
+        <input id="pk-url" type="url" required maxlength="1024" autocomplete="off" aria-label="GitHub Releases ZIP" placeholder="https://github.com/owner/repo/releases/download/tag/plugin.zip">
+        <button class="primary" data-t>Review package</button>
+      </form>
+      <p class="hint" data-t>Paste a direct ZIP link from a public GitHub release. Only install plugins from publishers you trust.</p>
+    </section>
+    <dialog id="pk-review" aria-labelledby="pk-heading">
+      <h2 id="pk-heading"></h2>
+      <div id="pk-content"></div>
+      <p class="tr-warn" id="pk-warning" role="alert" hidden></p>
+      <div class="tr-controls"><span class="spacer"></span><button id="pk-cancel" data-t>Cancel</button><button id="pk-confirm" class="primary"></button></div>
+    </dialog>
+    <div class="card" id="pk-installed">
       <div class="card-head"><h2 data-t>Installed</h2><span class="hint" id="plugins-dir"></span></div>
       <div class="table-wrap">
         <table id="cfg-plugins">
@@ -656,7 +680,7 @@
           <tbody></tbody>
         </table>
       </div>
-      <p class="hint table-note" data-t-html>To install a plugin, put its folder with <code>manifest.json</code> and <code>plugin.wasm</code> into the plugins folder and press “Rescan folder”. How to write one: <a href="https://github.com/Crasher69/fairway/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener">docs/PLUGINS.md</a>.</p>
+      <p class="hint table-note" data-t>For manual installation, copy the plugin folder to the directory above and rescan.</p>
     </div>
   </div>
 
@@ -748,6 +772,7 @@
 
   <script src="i18n.js"></script>
   <script src="traffic.js"></script>
+  <script src="packages.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
