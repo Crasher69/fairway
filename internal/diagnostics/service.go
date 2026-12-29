@@ -119,15 +119,17 @@ func (s *Service) Overview() Overview {
 }
 
 type DomainRow struct {
-	Domain   string  `json:"domain"`
-	Pattern  string  `json:"pattern"`
-	List     string  `json:"list"`
-	MITM     bool    `json:"mitm"`
-	Proxies  int     `json:"proxies"`
-	Banned   int     `json:"banned"`
-	Requests int64   `json:"requests"`
-	Errors   int64   `json:"errors"`
-	BestCost float64 `json:"best_cost"`
+	Domain        string  `json:"domain"`
+	Pattern       string  `json:"pattern"`
+	List          string  `json:"list"`
+	MITM          bool    `json:"mitm"`
+	Proxies       int     `json:"proxies"`
+	Banned        int     `json:"banned"`
+	ManualBans    int     `json:"manual_bans"`
+	AutomaticBans int     `json:"automatic_bans"`
+	Requests      int64   `json:"requests"`
+	Errors        int64   `json:"errors"`
+	BestCost      float64 `json:"best_cost"`
 }
 
 // listMembers — id прокси, среди которых Select выбирает для домена:
@@ -167,7 +169,13 @@ func (s *Service) Domains() []DomainRow {
 				continue
 			}
 			row.Proxies++
-			if now.Before(st.BannedUntil) {
+			if st.Banned(now) {
+				if now.Before(st.ManualBan.Until) {
+					row.ManualBans++
+				}
+				if now.Before(st.BannedUntil) {
+					row.AutomaticBans++
+				}
 				row.Banned++
 				continue
 			}
@@ -198,18 +206,20 @@ type ProxyInfo struct {
 }
 
 type ProxyHistory struct {
-	InFlight    int       `json:"in_flight"`
-	Samples     int       `json:"samples"`
-	Requests    int64     `json:"requests"`
-	Errors      int64     `json:"errors"`
-	ConnectMS   float64   `json:"connect_ms"`
-	TTFBMS      float64   `json:"ttfb_ms"`
-	Throughput  float64   `json:"throughput"`
-	ErrorRate   float64   `json:"error_rate"`
-	Cost        float64   `json:"cost"`
-	Banned      bool      `json:"banned"`
-	BannedUntil time.Time `json:"banned_until,omitempty"`
-	BanReason   string    `json:"ban_reason,omitempty"`
+	InFlight    int          `json:"in_flight"`
+	Samples     int          `json:"samples"`
+	Requests    int64        `json:"requests"`
+	Errors      int64        `json:"errors"`
+	ConnectMS   float64      `json:"connect_ms"`
+	TTFBMS      float64      `json:"ttfb_ms"`
+	Throughput  float64      `json:"throughput"`
+	ErrorRate   float64      `json:"error_rate"`
+	Cost        float64      `json:"cost"`
+	Banned      bool         `json:"banned"`
+	BannedUntil time.Time    `json:"banned_until,omitempty"`
+	BanReason   string       `json:"ban_reason,omitempty"`
+	BanSource   string       `json:"ban_source,omitempty"`
+	ActiveBans  []rating.Ban `json:"active_bans,omitempty"`
 	// BanStrikes — сколько банов подряд без успеха: от него растёт срок.
 	BanStrikes int    `json:"ban_strikes,omitempty"`
 	Status     string `json:"status"`
@@ -318,7 +328,7 @@ func (s *Service) Domain(domain string) Domain {
 	weights := make(map[string]float64, len(snap.Proxies))
 	busy := "" // вышел из бана, проба висит: запросов ему не дают
 	for id, st := range snap.Proxies {
-		if atLimit(id) || outsideSet(id) || now.Before(st.BannedUntil) {
+		if atLimit(id) || outsideSet(id) || st.Banned(now) {
 			continue
 		}
 		if st.Probation && inFlight[id] > 0 {
@@ -348,15 +358,23 @@ func (s *Service) Domain(domain string) Domain {
 		weights[id] = wgt
 		weightSum += wgt
 	}
-	// Забанены все — Select отдаёт весь трафик тому, чей бан кончится
-	// раньше; таблица должна показывать то же.
+	// Новый участник без статистики получит пробу до резервного выбора.
+	// Ручной запрет не участвует в резервном выборе вообще.
+	if alive == 0 {
+		for _, id := range resp.MemberIDs {
+			if _, known := snap.Proxies[id]; !known && !atLimit(id) && !outsideSet(id) {
+				alive++
+				break
+			}
+		}
+	}
 	fallback := ""
 	if alive == 0 && busy != "" {
 		fallback = busy
 	} else if alive == 0 {
 		var soonest time.Time
 		for id, st := range snap.Proxies {
-			if atLimit(id) || outsideSet(id) {
+			if atLimit(id) || outsideSet(id) || now.Before(st.ManualBan.Until) {
 				continue
 			}
 			if fallback == "" || st.BannedUntil.Before(soonest) {
@@ -378,7 +396,7 @@ func (s *Service) Domain(domain string) Domain {
 			ProxyInfo:     ProxyInfo{ID: id, Name: name, Upstream: upstreams[id], Active: active[id]},
 		}
 		row.measurements(st, now)
-		onProbation := st.Probation && !now.Before(st.BannedUntil)
+		onProbation := st.Probation && !row.Banned
 		switch {
 		case row.AtLimit || row.ParallelLimit:
 			// Пул отсеет этот прокси до вызова стратегии.
@@ -447,8 +465,13 @@ func (p *ProxyHistory) measurements(st rating.Snapshot, now time.Time) {
 	p.Samples, p.Requests, p.Errors = st.Samples, st.Requests, st.Errors
 	p.ConnectMS, p.TTFBMS, p.Throughput = st.ConnectMS, st.TTFBMS, st.Throughput
 	p.ErrorRate, p.Cost = st.ErrorRate, st.Cost
-	p.BannedUntil, p.BanReason, p.BanStrikes = st.BannedUntil, st.BanReason, st.Strikes
-	p.Banned = now.Before(st.BannedUntil)
+	p.BanStrikes = st.Strikes
+	p.ActiveBans = st.ActiveBans(now)
+	p.Banned = len(p.ActiveBans) > 0
+	if p.Banned {
+		ban := p.ActiveBans[0]
+		p.BannedUntil, p.BanReason, p.BanSource = ban.Until, ban.Reason, ban.Source
+	}
 	switch {
 	case p.Banned:
 		p.Status = "banned"
@@ -457,19 +480,4 @@ func (p *ProxyHistory) measurements(st rating.Snapshot, now time.Time) {
 	default:
 		p.Status = statusOf(st)
 	}
-}
-
-// Unban принимает постоянный ID или текущее имя, при совпадении важнее ID.
-func (s *Service) Unban(domain, proxy string) bool {
-	id := proxy
-	for _, p := range s.Pool.Proxies() {
-		if p.ID == proxy {
-			id = p.ID
-			break
-		}
-		if p.Name == proxy {
-			id = p.ID
-		}
-	}
-	return s.Ratings.Unban(strings.ToLower(strings.TrimSuffix(domain, ".")), id)
 }

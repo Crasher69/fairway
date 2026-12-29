@@ -305,7 +305,9 @@ function renderDomainList() {
     count.className = 'count';
     count.textContent = row.banned ? t('{n} · {banned} banned', { n: row.requests, banned: row.banned }) : String(row.requests);
     count.title = row.banned
-      ? t('{n} requests, banned proxies: {banned}', { n: row.requests, banned: row.banned })
+      ? t('{n} requests, {manual} manual bans, {auto} automatic bans', {
+          n: row.requests, manual: row.manual_bans, auto: row.automatic_bans,
+        })
       : t('{n} requests', { n: row.requests });
     if (row.banned) count.classList.add('status-ban');
 
@@ -357,7 +359,7 @@ function renderRule(rule) {
         + (rule.tls_fingerprint ? ' · ' + rule.tls_fingerprint : '')),
       chip(t('proxies at once'), rule.max_parallel_proxies || t('unlimited')),
       chip(t('connections per proxy'), rule.max_conns_per_proxy || t('unlimited')),
-      chip(t('ban'), humanDuration(rule.ban_duration)
+      chip(t('Automatic ban'), humanDuration(rule.ban_duration)
         + (rule.max_ban_duration ? ' → ' + humanDuration(rule.max_ban_duration) : '')),
       chip(t('timeouts'), humanDuration(rule.connect_timeout) + ' / ' + humanDuration(rule.response_timeout)),
     );
@@ -405,6 +407,42 @@ function badgeClass(proxy) {
   }
 }
 
+function banDetails(proxy, ban, domain) {
+  const box = document.createElement('div');
+  box.className = 'ban-details';
+  const manual = ban.source === 'manual';
+  const badge = document.createElement('span');
+  badge.className = 'badge ' + (manual ? 'bad' : 'warn');
+  badge.textContent = t(manual ? 'Manual ban' : 'Automatic ban');
+  const until = document.createElement('time');
+  until.dateTime = ban.until;
+  const end = new Date(ban.until);
+  const sameDay = end.toDateString() === new Date().toDateString();
+  until.textContent = t('until {time}', { time: sameDay ? end.toLocaleTimeString(locale()) : end.toLocaleString(locale()) });
+  until.title = end.toLocaleString(locale());
+  const why = document.createElement('span');
+  why.className = 'sub';
+  const strikes = !manual && proxy.ban_strikes > 1 ? t('ban #{n} in a row', { n: proxy.ban_strikes }) : '';
+  why.textContent = [ban.reason, strikes].filter(Boolean).join(' · ');
+  const unban = button(t('Unban'), async () => {
+    $('config-error').hidden = true;
+    unban.disabled = true;
+    try {
+      const path = 'api/domains/' + encodeURIComponent(domain) + '/unban/' + encodeURIComponent(proxy.id);
+      const data = await send('POST', path + '?source=' + encodeURIComponent(ban.source));
+      if (state.domain === domain) renderProxies(data.proxies);
+      refreshDomains();
+      toast(t('Ban lifted from {name}', { name: proxy.name }));
+    } catch (err) {
+      unban.disabled = false;
+      showConfigError(err);
+    }
+  }, 'ghost small unban');
+  unban.setAttribute('aria-label', t(manual ? 'Lift manual ban for {name}' : 'Lift automatic ban for {name}', { name: proxy.name }));
+  box.append(badge, until, why, unban);
+  return box;
+}
+
 function renderProxies(proxies) {
   const body = $('proxy-table').querySelector('tbody');
   if (!proxies.length) {
@@ -423,34 +461,21 @@ function renderProxies(proxies) {
     name.append(upstream);
 
     const status = document.createElement('td');
-    const badge = document.createElement('span');
-    badge.className = 'badge ' + badgeClass(p);
-    badge.textContent = p.banned
-      ? t('banned until {time}', { time: new Date(p.banned_until).toLocaleTimeString(locale()) })
-      : t(p.status);
-    status.append(badge);
-    if (p.banned) {
-      if (p.ban_reason || p.ban_strikes > 1) {
-        const why = document.createElement('span');
-        why.className = 'sub';
-        why.style.fontFamily = 'inherit';
-        // Номер бана подряд: по нему видно, почему срок длиннее обычного.
-        const strikes = p.ban_strikes > 1 ? t('ban #{n} in a row', { n: p.ban_strikes }) : '';
-        why.textContent = [p.ban_reason, strikes].filter(Boolean).join(' · ');
-        status.append(why);
-      }
-      const unban = button(t('Unban'), () => {
-        $('config-error').hidden = true;
-        send('POST', `api/domains/${encodeURIComponent(state.domain)}/unban/${encodeURIComponent(p.id)}`)
-          .then((data) => { renderProxies(data.proxies); refreshDomains(); toast(t('Ban lifted from {name}', { name: p.name })); })
-          .catch(showConfigError);
-      }, 'ghost small unban');
-      status.append(document.createElement('br'), unban);
+    if (p.active_bans?.length) {
+      for (const ban of p.active_bans) status.append(banDetails(p, ban, state.domain));
+    } else {
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + badgeClass(p);
+      badge.textContent = t(p.status);
+      status.append(badge);
     }
 
     const share = document.createElement('td');
     share.className = 'num';
-    if (!p.banned && p.share > 0) {
+    if (p.fallback && p.banned) {
+      share.textContent = t('Fallback');
+      share.title = t('All available proxies are automatically banned. This one returns first.');
+    } else if (!p.banned && p.share > 0) {
       const box = document.createElement('div');
       box.className = 'share';
       const label = document.createElement('span');

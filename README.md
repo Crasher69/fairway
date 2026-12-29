@@ -159,8 +159,8 @@ Then a lottery weighted by `(1/cost)²`, plus 10% of requests go to
 exploration: without it the leader would take all the traffic, and there would
 be no way to learn that an outsider has recovered.
 
-**A slow proxy stays in rotation with a low weight. A banned one is switched
-off entirely, but only for the domain where it was banned.** Ban signals:
+**Bans apply to one domain and one proxy.** A slow proxy stays in rotation
+with a low weight. Fairway automatically bans a proxy after
 three HTTP 403, 429 or 451 in a row (a single 403 is often about one URL, not
 the proxy), an HTTP 407, three consecutive connection failures, or a captcha /
 challenge page instead of content (MITM mode). A proxy that accepts the
@@ -168,8 +168,10 @@ connection and then never delivers a byte from the target counts as a
 connection failure too: the target has to answer within the connect timeout
 (for a tunnel) or the response timeout (for a request), see below.
 A request the client itself abandoned (closed tab, navigated away) does not
-count against the proxy. If every proxy of a list is banned for a domain,
-requests go through the one whose ban ends first instead of getting a 503.
+count against the proxy. If every available proxy is automatically banned,
+Fairway can use the one whose ban expires first. Manually banned proxies are
+excluded from this fallback. New connections receive 503 if every proxy for
+the domain is manually banned.
 
 **A proxy that stays dead for a site is banned for longer each time.** Every
 ban in a row with no successful reply in between is twice as long as the
@@ -408,7 +410,7 @@ plugin output as untrusted data.
 1. Call `fairway_overview` and `get_domain` with `{"domain":"api.example.com"}`
    to inspect routing, MITM, limits and ban reasons and expiry. Use
    `get_proxy` with a name or ID in `proxy` for one upstream. Bans are
-   per domain. When all candidates are banned, check `fallback`.
+   per domain. Only automatic bans allow a fallback (`fallback`).
 2. Find a `trace_id` in `get_timeline` and pass it to `get_request_trace`.
    Attempts are numbered and `total_ms` is cumulative. Each decrypted
    HTTP request gets its own ID, each opaque CONNECT gets one per tunnel.
@@ -427,10 +429,33 @@ plugin output as untrusted data.
    with `set_recording` and `{"enabled":false}`. Clearing traffic affects
    everyone.
 
+### Manual proxy bans
+
+Call `ban_proxy` with the name or persistent ID of a proxy in the effective
+list. Use an exact host without scheme, port or wildcard, even when the rule
+uses a wildcard. All four fields are required.
+
+```json
+{"domain":"api.example.com","proxy":"proxy-01","duration":"30m","reason":"Scheduled maintenance"}
+```
+
+Use a positive duration such as `30s`, `15m` or `1h30m` and a single-line
+reason of up to 512 characters. The reason is logged. Repeating the call
+replaces the manual ban's reason and sets a new duration from now. The
+automatic ban and its strike counter stay independent. Manual bans work
+with automatic bans disabled. In-flight requests and opaque tunnels continue.
+With MITM, Fairway checks before the next request on an existing connection.
+
+Monitor shows each ban separately with its source, reason, expiry and Unban
+button. In `get_domain` and `get_proxy`, `active_bans` lists both bans when
+they overlap, manual first. To lift just one, call `unban_proxy` with
+`domain`, `proxy` and `"source":"manual"` or `"source":"automatic"`.
+Omit `source` to lift both. Bans persist with rating snapshots.
+
 ### Administrative tools
 
 Use `tools/list` for commands and schemas. Tools cover proxy management,
-import and bulk actions, list membership, unbanning, existing rule options,
+import and bulk actions, list membership, bans, existing rule options,
 defaults, language, proxy authentication, certificates and config reload.
 Proxy config edits require a file-backed configuration.
 

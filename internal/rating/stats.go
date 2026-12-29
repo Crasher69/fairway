@@ -73,6 +73,7 @@ type Stats struct {
 	probation   bool
 	bannedUntil time.Time
 	banReason   string
+	manual      Ban // независим от автоматической серии и проверки после бана
 	lastUsed    time.Time
 }
 
@@ -110,8 +111,8 @@ type banTerms struct {
 }
 
 // add обновляет статистику и, если нужно, отправляет прокси в бан.
-// Возвращает причину бана, если он только что случился.
-func (s *Stats) add(o observation, banFor banTerms) string {
+// Возвращает данные бана, если он только что случился.
+func (s *Stats) add(o observation, banFor banTerms) Ban {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -126,7 +127,7 @@ func (s *Stats) add(o observation, banFor banTerms) string {
 		s.errors++
 		s.errorRate.Add(1)
 		if banned {
-			return ""
+			return Ban{}
 		}
 		// Проба после бана провалилась — прокси по-прежнему мёртв для
 		// сайта, и ждать ещё двух неудач незачем.
@@ -139,7 +140,7 @@ func (s *Stats) add(o observation, banFor banTerms) string {
 		if s.consecutiveFails >= failsBeforeBan {
 			return s.banLocked(o.at, banFor, i18n.Sprintf("%d failures in a row: %s", s.consecutiveFails, o.cause))
 		}
-		return ""
+		return Ban{}
 	}
 
 	s.consecutiveFails = 0
@@ -175,14 +176,14 @@ func (s *Stats) add(o observation, banFor banTerms) string {
 			s.strikes = 0
 			s.probation = false
 		}
-		return ""
+		return Ban{}
 	}
 	if banned {
-		return ""
+		return Ban{}
 	}
 	s.consecutiveBlocks++
 	if s.consecutiveBlocks < blocksBeforeBan {
-		return ""
+		return Ban{}
 	}
 	return s.banLocked(o.at, banFor, reason)
 }
@@ -202,16 +203,16 @@ func blockReason(status int) string {
 	return ""
 }
 
-func (s *Stats) banLocked(now time.Time, terms banTerms, reason string) string {
+func (s *Stats) banLocked(now time.Time, terms banTerms, reason string) Ban {
 	if terms.base <= 0 {
-		return ""
+		return Ban{}
 	}
 	// Уже забанен — не продлеваем и не сообщаем повторно. Под нагрузкой в
 	// полёте остаются десятки запросов, каждый из них падает и пытался бы
 	// забанить заново: лог забивался бы, а срок бана уезжал вперёд от ошибок,
 	// которые начались ещё до него.
 	if now.Before(s.bannedUntil) {
-		return ""
+		return Ban{}
 	}
 	// Прошлые баны забываются, если с конца последнего прошло больше
 	// потолка, а успехов с тех пор не было просто потому, что не было и
@@ -229,17 +230,22 @@ func (s *Stats) banLocked(now time.Time, terms banTerms, reason string) string {
 	// неудачи подряд, как и в первый раз, а не одна.
 	s.consecutiveFails = 0
 	s.consecutiveBlocks = 0
-	return reason
+	return Ban{Source: Automatic, Until: s.bannedUntil, Reason: reason}
 }
 
 // unban снимает бан руками. Серия ошибок тоже обнуляется: иначе первая же
 // неудача после снятия вернула бы бан обратно, и кнопка выглядела бы
 // сломанной. Возвращает false, если бана и не было.
-func (s *Stats) unban(now time.Time) bool {
+func (s *Stats) unban(now time.Time, source string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !now.Before(s.bannedUntil) {
-		return false
+	removed := false
+	if (source == "" || source == Manual) && now.Before(s.manual.Until) {
+		s.manual = Ban{}
+		removed = true
+	}
+	if (source != "" && source != Automatic) || !now.Before(s.bannedUntil) {
+		return removed
 	}
 	s.bannedUntil = time.Time{}
 	s.banReason = ""
@@ -270,7 +276,7 @@ func banLength(terms banTerms, strikes int) time.Duration {
 func (s *Stats) OnProbation(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.probation && !now.Before(s.bannedUntil)
+	return s.probation && !now.Before(s.bannedUntil) && !now.Before(s.manual.Until)
 }
 
 // idleSince сообщает, когда пару трогали в последний раз.
@@ -282,12 +288,20 @@ func (s *Stats) idleSince() time.Time {
 
 // Banned сообщает, выключен ли прокси для домена прямо сейчас.
 func (s *Stats) Banned(now time.Time) (bool, time.Time, string) {
+	ban := s.activeBan(now)
+	return ban.Source != "", ban.Until, ban.Reason
+}
+
+func (s *Stats) activeBan(now time.Time) Ban {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if now.Before(s.bannedUntil) {
-		return true, s.bannedUntil, s.banReason
+	if now.Before(s.manual.Until) {
+		return s.manual
 	}
-	return false, time.Time{}, ""
+	if now.Before(s.bannedUntil) {
+		return Ban{Source: Automatic, Until: s.bannedUntil, Reason: s.banReason}
+	}
+	return Ban{}
 }
 
 // Samples — сколько успешных замеров накоплено.
@@ -331,6 +345,7 @@ func (s *Stats) costLocked() float64 {
 
 // Snapshot — копия состояния без блокировок, для админки и сохранения на диск.
 type Snapshot struct {
+	ManualBan   Ban       `json:"manual_ban,omitzero"`
 	ConnectMS   float64   `json:"connect_ms"`
 	TTFBMS      float64   `json:"ttfb_ms"`
 	Throughput  float64   `json:"throughput"`
@@ -354,6 +369,7 @@ func (s *Stats) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Snapshot{
+		ManualBan:   s.manual,
 		ConnectMS:   s.connect.Value(),
 		TTFBMS:      s.ttfb.Value(),
 		Throughput:  s.throughput.Value(),
@@ -401,6 +417,10 @@ func (s *Stats) restore(snap Snapshot, now time.Time) {
 	// Срок бана восстанавливается и истёкший: по нему считается, давно ли
 	// кончился последний бан, и забываются ли прошлые. Бана он не даёт —
 	// Banned сравнивает с текущим временем. Причина нужна только живому.
+	if now.Before(snap.ManualBan.Until) {
+		s.manual = snap.ManualBan
+		s.manual.Source = Manual
+	}
 	s.bannedUntil = snap.BannedUntil
 	if now.Before(snap.BannedUntil) {
 		s.banReason = snap.BanReason

@@ -120,7 +120,7 @@ func (a *agent) monitoring() {
 	tool(a, "list_domains", "Observed domains and current rule, MITM, attempts, errors and bans. See get_config for unvisited domains.", true, func(context.Context, empty) (any, error) {
 		return result{"domains": d.Domains()}, nil
 	})
-	tool(a, "get_domain", "Explain effective route and timeouts, current list member IDs and measured proxy states, ban reason, expiry, probation, active limits and estimated shares. Does not send requests.", true, func(_ context.Context, in domainInput) (any, error) {
+	tool(a, "get_domain", "Explain effective route and timeouts, current list member IDs and measured proxy states, manual and automatic bans with independent reasons and expiry in active_bans, probation, active limits and estimated shares. Does not send requests.", true, func(_ context.Context, in domainInput) (any, error) {
 		if strings.TrimSpace(in.Domain) == "" || strings.ContainsAny(in.Domain, "/ \t") {
 			return nil, errors.New("provide a hostname")
 		}

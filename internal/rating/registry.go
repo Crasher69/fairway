@@ -47,7 +47,7 @@ type Registry struct {
 	MaxBanDuration func(domain string) time.Duration
 	// OnBan вызывается, когда прокси выключается для домена; proxy — его
 	// id. Может быть nil.
-	OnBan func(domain, proxy, reason string, until time.Time)
+	OnBan func(domain, proxy string, ban Ban)
 	// EvictAfter — через сколько простоя пара забывается. 0 означает
 	// DefaultEvictAfter, отрицательное — не вытеснять вовсе.
 	EvictAfter time.Duration
@@ -122,13 +122,18 @@ func (r *Registry) Stats(domain, proxy string) *Stats {
 // Unban снимает бан с прокси для домена. Возвращает false, если пары нет
 // или бана не было — панели есть разница между «снял» и «нечего снимать».
 func (r *Registry) Unban(domain, proxy string) bool {
+	return r.UnbanSource(domain, proxy, "")
+}
+
+// UnbanSource с пустым источником снимает все активные баны пары.
+func (r *Registry) UnbanSource(domain, proxy, source string) bool {
 	r.mu.RLock()
 	s := r.byDomain[domain][proxy]
 	r.mu.RUnlock()
 	if s == nil {
 		return false
 	}
-	return s.unban(r.now())
+	return s.unban(r.now(), source)
 }
 
 // Retain забывает всё, что накоплено по прокси, которых больше нет в
@@ -257,7 +262,7 @@ func (r *Registry) Observe(sample forward.Sample) {
 		cause = failureCause(sample.Err)
 	}
 
-	reason := stats.add(observation{
+	ban := stats.add(observation{
 		connect:    sample.Connect,
 		ttfb:       sample.TTFB,
 		bytes:      sample.TransferBytes,
@@ -270,9 +275,8 @@ func (r *Registry) Observe(sample forward.Sample) {
 		at:         now,
 	}, banFor)
 
-	if reason != "" && r.OnBan != nil {
-		_, until, _ := stats.Banned(now)
-		r.OnBan(sample.Domain, key, reason, until)
+	if ban.Source != "" && r.OnBan != nil {
+		r.OnBan(sample.Domain, key, ban)
 	}
 }
 
@@ -298,7 +302,8 @@ func (r *Registry) Observe(sample forward.Sample) {
 // получает один запрос на проверку, а следующий — только когда первый
 // завершился (успехом или ошибкой) или его взяла разведка.
 //
-// Почему при всех забаненных не отказ. Раньше клиент получал 503 до конца
+// Ручной бан исключает прокси полностью. Почему при одних автоматических
+// банах сохраняем резервный выбор: раньше клиент получал 503 до конца
 // бана, но баны бывают и не по вине прокси: сайт лежал, и каждая попытка
 // списалась на прокси, или сайт отдавал 403 на закрытые адреса. Тогда
 // домен оставался мёртвым и после того, как сайт поднялся. Запрос через
@@ -325,9 +330,10 @@ func (r *Registry) Select(domain string, candidates []proxypool.Candidate) *prox
 	)
 	for _, c := range candidates {
 		stats := r.Stats(domain, c.Proxy.ID)
-		if banned, until, _ := stats.Banned(now); banned {
-			if fallback == nil || until.Before(fallbackFree) {
-				fallback, fallbackFree = c.Proxy, until
+		if ban := stats.activeBan(now); ban.Source != "" {
+			// Ручной запрет действует даже при отсутствии других маршрутов.
+			if ban.Source == Automatic && (fallback == nil || ban.Until.Before(fallbackFree)) {
+				fallback, fallbackFree = c.Proxy, ban.Until
 			}
 			continue
 		}

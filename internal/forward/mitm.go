@@ -99,6 +99,22 @@ func (s *Server) mitmTunnel(w http.ResponseWriter, route *Route, target string) 
 			}
 		}
 
+		// Внутри одного CONNECT есть собственный keep-alive. Ручной запрет
+		// проверяем до отправки следующего запроса, даже если маршрут уже выдан.
+		if s.ManuallyBanned != nil && s.ManuallyBanned(domain, up.route.key()) {
+			started := time.Now()
+			up.close()
+			var avoid []string
+			next, pickErr := s.nextRoute(domain, up.route, &avoid)
+			if pickErr != nil {
+				writeGatewayError(clientTLS, pickErr)
+				capture.Finish("router", 0, 0, 0, pickErr)
+				s.local(capture, domain, "router", gatewayStatus(pickErr), started, pickErr)
+				return nil // nextRoute уже вернул старый маршрут в пул
+			}
+			up.route = next
+		}
+
 		sample := s.roundTrip(up, clientTLS, clientReader, req, domain, capture)
 		finishTraffic(capture, sample)
 		s.observe(sample)

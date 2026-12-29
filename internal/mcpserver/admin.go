@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"fairway/internal/config"
 )
@@ -13,7 +15,14 @@ import (
 type nameInput struct {
 	Name string `json:"name"`
 }
+type banInput struct {
+	Domain   string `json:"domain" jsonschema:"One exact hostname or IP without a port. Wildcards are not allowed."`
+	Proxy    string `json:"proxy" jsonschema:"Persistent ID or name of a proxy in this domain's effective list"`
+	Duration string `json:"duration" jsonschema:"Positive duration such as 30m, 1h30m or 24h"`
+	Reason   string `json:"reason" jsonschema:"Required single line shown in monitoring and logs, up to 512 characters"`
+}
 type unbanInput struct {
+	Source string `json:"source,omitempty" jsonschema:"manual or automatic. Omit to remove both."`
 	Domain string `json:"domain"`
 	Proxy  string `json:"proxy" jsonschema:"Persistent ID or name"`
 }
@@ -72,8 +81,19 @@ func (a *agent) administration() {
 	d := a.diag
 	action[empty](a, "get_config", "Read active panel settings, domain rules, lists, proxies, authentication and plugin settings. Contains secrets. Use targeted diagnostics when possible.", "config", true)
 	action[empty](a, "reload_config", "Reload the proxy config from disk. Reject changes to plugins, panel password, domain bindings or defaults.list. Cannot change MCP settings.", "reload", false)
-	tool(a, "unban_proxy", "Clear the temporary Fairway ban for one domain and proxy.", false, func(_ context.Context, in unbanInput) (any, error) {
-		if !d.Unban(in.Domain, in.Proxy) {
+	tool(a, "ban_proxy", "Manually exclude a proxy from one domain for a fixed duration. Replaces only the manual ban. No fallback through manually banned proxies, even when all are banned. Returns domain state with active_bans.", false, func(_ context.Context, in banInput) (any, error) {
+		duration, err := time.ParseDuration(in.Duration)
+		if err != nil || duration <= 0 {
+			return nil, errors.New("provide a positive duration such as 30m or 2h")
+		}
+		return d.BanProxy(in.Domain, in.Proxy, duration, in.Reason)
+	})
+	tool(a, "unban_proxy", "Lift manual, automatic or both bans for one domain and proxy.", false, func(_ context.Context, in unbanInput) (any, error) {
+		if in.Source != "" && in.Source != "manual" && in.Source != "automatic" {
+			return nil, errors.New("source must be manual or automatic")
+		}
+		in.Domain = strings.TrimSpace(in.Domain)
+		if !d.Unban(in.Domain, in.Proxy, in.Source) {
 			return nil, errors.New("no active ban found")
 		}
 		return d.Domain(in.Domain), nil

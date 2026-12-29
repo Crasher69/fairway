@@ -158,13 +158,10 @@ func (s *Server) proxies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.Diagnostics().Proxies())
 }
 
-// unban снимает бан с прокси для домена — руками, из панели. Бан ставится
-// автоматически и сам истечёт, но ждать пять минут, когда точно знаешь,
-// что 403 был разовым, незачем. Прокси указывается по id; имя тоже
-// понимается — так удобнее звать API руками.
+// Старые клиенты без source снимают все баны пары. Панель указывает источник.
 func (s *Server) unban(w http.ResponseWriter, r *http.Request) {
 	domain, proxy := r.PathValue("domain"), r.PathValue("proxy")
-	if !s.Diagnostics().Unban(domain, proxy) {
+	if !s.Diagnostics().Unban(domain, proxy, r.URL.Query().Get("source")) {
 		http.Error(w, i18n.Sprintf("proxy %s is not banned for %s", proxy, domain), http.StatusNotFound)
 		return
 	}

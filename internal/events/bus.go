@@ -40,6 +40,7 @@ type ConfigAppliedData struct {
 // ProxyBannedData — подробности ProxyBanned. Прокси — по id: имя можно
 // поменять, id нет.
 type ProxyBannedData struct {
+	Source string    `json:"source"` // manual или automatic
 	Domain string    `json:"domain"`
 	Proxy  string    `json:"proxy"`
 	Reason string    `json:"reason"`

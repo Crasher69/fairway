@@ -124,6 +124,7 @@ const (
 
 // ProxyBanned — данные события EventProxyBanned.
 type ProxyBanned struct {
+	Source string    `json:"source"` // manual или automatic
 	Domain string    `json:"domain"`
 	Proxy  string    `json:"proxy"` // id прокси
 	Reason string    `json:"reason"`

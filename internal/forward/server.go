@@ -29,6 +29,8 @@ type Server struct {
 	// (ID, а без него имя), через которые этот запрос уже не прошёл; брать
 	// их снова нельзя.
 	Pick func(domain string, avoid []string) (*Route, error)
+	// ManuallyBanned проверяет маршрут перед повторным использованием в MITM.
+	ManuallyBanned func(domain, proxyID string) bool
 	// Authorize решает, пускать ли клиента, по его логину и паролю из
 	// Proxy-Authorization (ok — заголовок был и разобрался). nil — пускать
 	// всех: прокси открыт, это поведение по умолчанию.

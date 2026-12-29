@@ -127,15 +127,15 @@ func main() {
 		}
 		return 0
 	}
-	ratings.OnBan = func(domain, proxy, reason string, until time.Time) {
+	ratings.OnBan = func(domain, proxy string, ban rating.Ban) {
 		bus.Publish(events.ProxyBanned, events.ProxyBannedData{
-			Domain: domain, Proxy: proxy, Reason: reason, Until: until,
+			Domain: domain, Proxy: proxy, Source: ban.Source, Reason: ban.Reason, Until: ban.Until,
 		})
 		// Рейтинг знает прокси по id, а в логе нужно имя.
 		if p, ok := currentConfig.Load().(*config.Config).ProxyByID(proxy); ok {
 			proxy = p.Name
 		}
-		logger.Printf(i18n.T("ban: %s for %s (%s) until %s"), proxy, domain, reason, until.Format("15:04:05"))
+		logger.Printf(i18n.T("%s ban: %s for %s (%s) until %s"), i18n.T(ban.Source), proxy, domain, ban.Reason, ban.Until.Format("2006-01-02 15:04:05"))
 	}
 	pool.Select = ratings.Select
 
@@ -147,8 +147,14 @@ func main() {
 	// id, чтобы накопленное не пропало.
 	ratings.Rekey(namesToIDs(cfg))
 	ratings.Retain(proxyIDs(cfg))
-	go ratings.Autosave(ctx, ratingsPath, *ratingSave,
-		func(err error) { logger.Printf(i18n.T("ratings not saved: %v"), err) })
+	// Дожидаемся финального сохранения, чтобы перезапуск сразу после
+	// ручного бана или его снятия не вернул предыдущее состояние.
+	ratingsSaved := make(chan struct{})
+	go func() {
+		defer close(ratingsSaved)
+		ratings.Autosave(ctx, ratingsPath, *ratingSave,
+			func(err error) { logger.Printf(i18n.T("ratings not saved: %v"), err) })
+	}()
 
 	issuer := mitmca.NewIssuer(ca)
 	recorder := stats.New(*historySize)
@@ -158,6 +164,7 @@ func main() {
 		ObserveLocal:    recorder.Observe,
 		Traffic:         inspector,
 		Pick:            router(pool),
+		ManuallyBanned:  ratings.ManuallyBanned,
 		Issuer:          issuer,
 		DialTimeout:     *dialTimeout,
 		IdleTimeout:     idleTimeout(*tunnelIdle),
@@ -295,6 +302,8 @@ func main() {
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Fatal(err)
 	}
+	stop()
+	<-ratingsSaved
 }
 
 // idleTimeout переводит флаг в поле сервера: у флага «0 — выключено»,

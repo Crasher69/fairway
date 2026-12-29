@@ -136,8 +136,8 @@ func TestBanOnStatus(t *testing.T) {
 	r.BanDuration = func(string) time.Duration { return 5 * time.Minute }
 
 	var banned []string
-	r.OnBan = func(domain, proxy, reason string, until time.Time) {
-		banned = append(banned, proxy+" "+reason)
+	r.OnBan = func(domain, proxy string, ban Ban) {
+		banned = append(banned, proxy+" "+ban.Reason)
 	}
 
 	limited := sample("example.com", "p1", 10*time.Millisecond, 10*time.Millisecond, 1000, 429, nil)
@@ -710,7 +710,7 @@ func TestBanIsNotExtendedWhileActive(t *testing.T) {
 	r.BanDuration = func(string) time.Duration { return 5 * time.Minute }
 
 	var notifications int
-	r.OnBan = func(string, string, string, time.Time) { notifications++ }
+	r.OnBan = func(string, string, Ban) { notifications++ }
 
 	fail := sample("example.com", "p", 0, 0, 0, 0, errors.New("connection refused"))
 	for i := 0; i < 20; i++ {
